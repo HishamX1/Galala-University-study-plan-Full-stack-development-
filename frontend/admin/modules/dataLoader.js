@@ -2,6 +2,7 @@ import { request } from './apiClient.js';
 import { elements } from './adminDom.js';
 import { cache } from './state.js';
 import { renderLists, renderOptions } from './renderLists.js';
+import { renderTermOrganizer } from './termOrganizer.js';
 import { normalizeCatalog } from '../../shared/catalogNormalizer.js';
 
 export async function loadRelations() {
@@ -15,4 +16,5 @@ export async function loadRelations() {
   renderOptions(elements.ids.courseFilterFaculty, cache.faculties);
   renderOptions(elements.ids.courseFilterProgram, cache.programs);
   renderLists();
+  renderTermOrganizer();
 }

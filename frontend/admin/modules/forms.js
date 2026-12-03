@@ -5,9 +5,12 @@ import { loadRelations } from './dataLoader.js';
 import { loadAdminOps } from './adminOps.js';
 import { openConfirmDialog, openContentDialog, openFormDialog } from './dialogs.js';
 import { renderLists } from './renderLists.js';
+import { bindTermOrganizer } from './termOrganizer.js';
 import { expectedRelationVersion, mapCodesToIds, parsePrerequisiteCodes, prerequisiteCodes, prerequisiteRelationItems, requiredForRelationItems } from './prerequisites.js';
 import { cache, lookupName } from './state.js';
 import { escapeHtml } from '../../shared/dom.js';
+
+let relationManagerAbort = null;
 
 function clearEntityInputs() {
   ['facultyName', 'programName', 'courseYearNo', 'courseSemesterNo', 'courseCode', 'courseName', 'courseCredits', 'courseDescription', 'coursePrereqs']
@@ -252,13 +255,16 @@ async function openRelationManager(course) {
     description: 'Add, remove, hide, or show prerequisite relationships for this course.',
     content: relationManagerMarkup(course),
     onOpen(root) {
+      relationManagerAbort?.abort();
+      relationManagerAbort = new AbortController();
+      const { signal } = relationManagerAbort;
       root.addEventListener('input', (event) => {
         if (!event.target.matches('[data-relation-search]')) return;
         const query = event.target.value.trim().toLowerCase();
         root.querySelectorAll('.relation-manager-row').forEach((row) => {
           row.hidden = query && !row.textContent.toLowerCase().includes(query);
         });
-      });
+      }, { signal });
 
       root.addEventListener('click', async (event) => {
         const addBtn = event.target.closest('[data-add-relation]');
@@ -351,7 +357,7 @@ async function openRelationManager(course) {
           }
         }
         });
-      });
+      }, { signal });
     }
   });
 }
@@ -515,6 +521,7 @@ export function bindCrudDelegates() {
 }
 
 export function bindAdminActions() {
+  bindTermOrganizer();
   elements.ids.courseSearch?.addEventListener('input', () => renderLists());
   [elements.ids.courseFilterFaculty, elements.ids.courseFilterProgram, elements.ids.courseFilterYear, elements.ids.courseFilterSemester, elements.ids.courseFilterRelations, elements.ids.courseFilterVisibility]
     .forEach((field) => field?.addEventListener('change', () => renderLists()));
@@ -561,10 +568,11 @@ export function bindAdminActions() {
       const semesterNo = Number(byId('courseSemesterNo').value);
       const code = byId('courseCode').value.trim().toUpperCase();
       const name = byId('courseName').value.trim();
-      const credits = Number(byId('courseCredits').value);
+      const creditsRaw = byId('courseCredits').value.trim();
+      const credits = Number(creditsRaw);
       const description = byId('courseDescription').value.trim() || null;
       const prerequisiteCourseIds = mapCodesToIds(parsePrerequisiteCodes(byId('coursePrereqs').value));
-      if (!programId || !yearNo || !semesterNo || !code || !name || !Number.isInteger(credits)) {
+      if (!programId || !yearNo || !semesterNo || !code || !name || !creditsRaw || !Number.isInteger(credits)) {
         throw new Error('All course fields are required');
       }
       await request('/program-courses', {

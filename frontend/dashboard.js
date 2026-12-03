@@ -2,9 +2,35 @@ import { getApiCandidates, saveApiBase } from './shared/apiConfig.js';
 import { portalPath, restoreSession, signOut, startInactivityTimeout } from './shared/session.js';
 import { adminQuickAccessActions } from './shared/adminNavigation.js';
 
-const avatars = ['👨🏻‍🎓','👨🏽‍💼','👨🏿‍🏫','👩🏻‍🎓','👩🏽‍💼','👩🏿‍🏫'];
+if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('localPreview')) {
+  try {
+    const { installLocalPreviewFixture } = await import('./shared/localPreviewFixture.js');
+    const status = installLocalPreviewFixture();
+    if (!status?.ok || window.__GU_LOCAL_PREVIEW_ACTIVE__ !== true) {
+      throw new Error('Local preview fixture did not activate.');
+    }
+  } catch (error) {
+    try {
+      const mod = await import('./shared/localPreviewFixture.js');
+      mod.renderLocalPreviewFatalError(error?.message || 'Local preview failed to initialize.', 'dashboardLoadingOverlay');
+    } catch {
+      const overlay = document.getElementById('dashboardLoadingOverlay');
+      if (overlay) overlay.hidden = true;
+      document.body.innerHTML = '<main role="alert" style="max-width:640px;margin:48px auto;padding:24px;border:2px solid #b42318;border-radius:12px;background:#fff;font:16px/1.5 system-ui,sans-serif;"><h1>Local Preview Unavailable</h1><p>Preview fixture failed to load and did not fall back to a real API.</p></main>';
+    }
+    throw error;
+  }
+}
+
+const avatars = ['👨🏻‍🎓', '👨🏽‍💼', '👨🏿‍🏫', '👩🏻‍🎓', '👩🏽‍💼', '👩🏿‍🏫'];
 const labels = { student: 'Student', regular_admin: 'Academic Administrator', super_admin: 'Super Admin' };
-const escapeHtml = (value = '') => String(value).replace(/[&<>'"]/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', "'":'&#39;', '"':'&quot;' }[c]));
+const GRADE_OPTIONS = ['A+', 'A', 'A-', 'B+', 'B', 'B-', 'C+', 'C', 'C-', 'D+', 'D', 'F'];
+const SAFE_AVATAR_DATA_URL = /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/i;
+const MAX_AVATAR_FILE_BYTES = 700 * 1024;
+const MAX_AVATAR_DATA_URL_BYTES = 1024 * 1024;
+const isPreviewMode = () => typeof window !== 'undefined' && window.__GU_LOCAL_PREVIEW_ACTIVE__ === true;
+const prefersReducedMotion = () => typeof window !== 'undefined' && Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+const escapeHtml = (value = '') => String(value).replace(/[&<>'"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' }[c]));
 const date = value => value ? new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value)) : 'Not available';
 let user = await restoreSession();
 if (user?.unavailable) {
@@ -39,7 +65,20 @@ async function api(path, options = {}) {
   }
   throw lastError;
 }
-function avatar(profile) { return profile.avatarData ? `<img class="avatar custom-image" src="${profile.avatarData}" alt="Custom avatar for ${escapeHtml(profile.name)}">` : `<span class="avatar" aria-label="Selected avatar">${avatars[Number((profile.avatarKey || 'avatar-1').split('-')[1]) - 1] || avatars[0]}</span>`; }
+
+function isValidAvatarDataUrl(value) {
+  return typeof value === 'string'
+    && SAFE_AVATAR_DATA_URL.test(value)
+    && new TextEncoder().encode(value).length <= MAX_AVATAR_DATA_URL_BYTES;
+}
+
+function avatar(profile) {
+  const safeData = isValidAvatarDataUrl(profile.avatarData) ? profile.avatarData : '';
+  return safeData
+    ? `<img class="avatar custom-image" src="${escapeHtml(safeData)}" alt="Custom avatar for ${escapeHtml(profile.name)}">`
+    : `<span class="avatar" aria-label="Selected avatar">${avatars[Number((profile.avatarKey || 'avatar-1').split('-')[1]) - 1] || avatars[0]}</span>`;
+}
+
 function actions(role) {
   const student = [
     ['Open study plan', portalPath('student')],
@@ -47,43 +86,138 @@ function actions(role) {
     ['Academic progress', '#academic-progress'],
     ['Notifications', '#notifications'],
     ['Profile settings', 'data:profile'],
-    ['Reset password', './password-reset-request.html']
+    ['Reset password', './student-password-reset-request.html']
   ];
   return role === 'student' ? student : adminQuickAccessActions(role, portalPath('admin'), portalPath('student')) || [];
 }
+
 function card(title, body, extra = '', id = '') { return `<section${id ? ` id="${id}"` : ''} class="dash-card ${extra}"><h2>${title}</h2>${body}</section>`; }
-function metrics(counts = {}) { return `<div class="metric-grid">${[['Faculties', counts.faculties],['Programs', counts.programs],['Courses', counts.courses],['Program courses', counts.programCourses],['Relationships', counts.relationships],['Hidden relations', counts.hiddenRelationships]].map(([k,v]) => `<div><strong>${v ?? 0}</strong><span>${k}</span></div>`).join('')}</div>`; }
+function metrics(counts = {}) { return `<div class="metric-grid">${[['Faculties', counts.faculties], ['Programs', counts.programs], ['Courses', counts.courses], ['Program courses', counts.programCourses], ['Relationships', counts.relationships], ['Hidden relations', counts.hiddenRelationships]].map(([k, v]) => `<div><strong>${v ?? 0}</strong><span>${k}</span></div>`).join('')}</div>`; }
+
 function render(data) {
   dashboardData = data;
-  user = data.profile; const welcome = user.role === 'student' ? `Welcome back, ${escapeHtml(user.name)}.` : user.role === 'regular_admin' ? `Welcome back, ${escapeHtml(user.name)}. Here's today's academic administration overview.` : `Welcome back, ${escapeHtml(user.name)}. Here's your system overview.`;
+  user = data.profile;
+  const welcome = user.role === 'student'
+    ? `Welcome back, ${escapeHtml(user.name)}.`
+    : user.role === 'regular_admin'
+      ? `Welcome back, ${escapeHtml(user.name)}. Here's today's academic administration overview.`
+      : `Welcome back, ${escapeHtml(user.name)}. Here's your system overview.`;
   document.getElementById('identity-header').innerHTML = `${avatar(user)}<div><p class="role-label">${labels[user.role]}</p><h1>${escapeHtml(user.name)}</h1><p>@${escapeHtml(user.username || 'username')} · <span class="status">${escapeHtml(user.status)}</span></p>${user.studentId ? `<p>Student ID: ${escapeHtml(user.studentId)}</p>` : ''}</div><button id="edit-profile" class="button secondary">Profile</button>`;
-  const unread = data.notifications.filter(n => !n.read).length; document.getElementById('notification-count').hidden = !unread; document.getElementById('notification-count').textContent = unread;
+  const unread = data.notifications.filter(n => !n.read).length;
+  document.getElementById('notification-count').hidden = !unread;
+  document.getElementById('notification-count').textContent = unread;
   const noticeList = data.notifications.length ? `<div id="notification-feedback" class="notification-feedback" role="status" aria-live="polite" tabindex="-1"></div>${unread ? '<button class="button secondary mark-all-notifications" data-notification-action="all">Mark all shown as read</button>' : ''}<ul class="activity-list">${data.notifications.map(n => `<li class="notification-item${n.read ? '' : ' unread'}" ${n.notification_key ? `data-notification-key="${escapeHtml(n.notification_key)}"` : ''}><strong>${escapeHtml(n.title)}</strong><span>${escapeHtml(n.description)}</span><time>${date(n.timestamp)}</time><span class="notification-status">${n.read ? 'Read' : 'Unread'}</span>${!n.read && n.notification_key ? `<button class="button secondary mark-notification-read" data-notification-action="one" data-notification-key="${escapeHtml(n.notification_key)}">Mark as read</button>` : ''}</li>`).join('')}</ul>` : '<p class="empty">No stored notifications yet.</p>';
   const recent = data.recentActivity.length ? `<ul class="activity-list">${data.recentActivity.map(a => `<li><strong>${escapeHtml(a.action)}</strong><span>${escapeHtml(a.description || '')}</span><time>${date(a.created_at)}</time></li>`).join('')}</ul>` : '<p class="empty">No recorded activity yet.</p>';
   const quick = `<div class="quick-grid">${actions(user.role).map(([label, href]) => href === 'data:profile'
     ? `<button type="button" class="quick-action" data-dashboard-action="profile">${label}<span aria-hidden="true">→</span></button>`
     : `<a href="${href}" class="quick-action">${label}<span aria-hidden="true">→</span></a>`).join('')}</div>`;
-  const security = `<dl class="security-list"><div><dt>Email</dt><dd>${escapeHtml(user.email)}</dd></div><div><dt>Username</dt><dd>@${escapeHtml(user.username || '')}</dd></div><div><dt>Account status</dt><dd>${escapeHtml(user.status)}</dd></div><div><dt>Last login</dt><dd>${date(user.lastLogin)}</dd></div><div><dt>Password last changed</dt><dd>${date(user.passwordChangedAt)}</dd></div></dl><div class="inline-actions"><a class="button secondary" href="./password-reset-request.html">Change Password</a><button id="security-sign-out" class="button danger">Sign Out</button></div>`;
+  const resetHref = user.role === 'student' ? './student-password-reset-request.html' : './password-reset-request.html';
+  const security = `<dl class="security-list"><div><dt>Email</dt><dd>${escapeHtml(user.email)}</dd></div><div><dt>Username</dt><dd>@${escapeHtml(user.username || '')}</dd></div><div><dt>Account status</dt><dd>${escapeHtml(user.status)}</dd></div><div><dt>Last login</dt><dd>${date(user.lastLogin)}</dd></div><div><dt>Password last changed</dt><dd>${date(user.passwordChangedAt)}</dd></div></dl><div class="inline-actions"><a class="button secondary" href="${resetHref}">Change Password</a><button id="security-sign-out" class="button danger">Sign Out</button></div>`;
   const progress = user.role === 'student' ? card('My academic progress', '<p class="muted">Loading your saved study plan…</p>', 'academic-progress-card', 'academic-progress') : '';
   const system = user.role === 'super_admin' ? card('System Health', `<p><strong>${escapeHtml(data.systemHealth?.backendStatus || 'Unknown')}</strong> backend · <strong>${escapeHtml(data.systemHealth?.databaseStatus || 'Unknown')}</strong> database</p>${data.userCounts ? `<p class="muted">${data.userCounts.users} users · ${data.userCounts.active_users} active · ${data.userCounts.suspended_users} suspended</p>` : ''}`) : '';
   const overview = user.role === 'student' ? '' : card(user.role === 'super_admin' ? 'Full System Overview' : 'Academic Catalog Overview', metrics(data.catalog?.counts));
   document.getElementById('dashboard-content').innerHTML = `<section class="welcome"><p class="role-label">Dashboard</p><h2>${welcome}</h2></section>${overview}${card('Quick Access', quick)}${progress}${card('Notifications', `<div id="notifications">${noticeList}</div>`)}${card('Recent Activity', recent)}${system}${card('Account & Security', security)}`;
-  document.getElementById('edit-profile').addEventListener('click', openProfile); document.getElementById('security-sign-out').addEventListener('click', logout); document.getElementById('notification-button').addEventListener('click', () => document.getElementById('notifications').scrollIntoView({ behavior: 'smooth' }));
+  document.getElementById('edit-profile').addEventListener('click', openProfile);
+  document.getElementById('security-sign-out').addEventListener('click', logout);
+  document.getElementById('notification-button').addEventListener('click', () => document.getElementById('notifications').scrollIntoView({ behavior: 'smooth' }));
   document.querySelector('[data-dashboard-action="profile"]')?.addEventListener('click', openProfile);
   if (user.role === 'student') loadAcademicProgress();
 }
+
 let academicState;
+const inProgressByProgram = new Map();
+let trackerState = { status: 'all', search: '' };
+let hasUnsavedAcademicChanges = false;
+
+function readInProgressSet(programId) {
+  const key = Number(programId || 0);
+  if (!key) return new Set();
+  if (inProgressByProgram.has(key)) return inProgressByProgram.get(key);
+  if (isPreviewMode()) {
+    const set = new Set();
+    inProgressByProgram.set(key, set);
+    return set;
+  }
+  try {
+    const raw = sessionStorage.getItem(`gu_in_progress_${user?.id || 'anon'}_${key}`);
+    const parsed = raw ? JSON.parse(raw) : [];
+    const set = new Set(Array.isArray(parsed) ? parsed.map(Number) : []);
+    inProgressByProgram.set(key, set);
+    return set;
+  } catch {
+    const set = new Set();
+    inProgressByProgram.set(key, set);
+    return set;
+  }
+}
+
+function writeInProgressSet(programId, set) {
+  const key = Number(programId || 0);
+  if (!key) return;
+  inProgressByProgram.set(key, set);
+  if (isPreviewMode()) return;
+  try {
+    sessionStorage.setItem(`gu_in_progress_${user?.id || 'anon'}_${key}`, JSON.stringify([...set]));
+  } catch { /* ignore storage quota errors */ }
+}
+
+function classifyProgramCourse(course, history = [], inProgressIds = new Set()) {
+  const courseId = Number(course.id);
+  const latest = history.at(-1);
+  if (history.length > 0) {
+    if (latest?.grade === 'F') {
+      return {
+        status: 'failed',
+        badge: 'Failed · Retake required',
+        detail: history.length > 1
+          ? `Attempts: ${history.map(item => item.grade).join(' → ')} · Failed - F - Retake required`
+          : `Failed - F - Retake required (${latest.academicYear} ${latest.term})`
+      };
+    }
+    if (history.length > 1) {
+      return {
+        status: 'retake',
+        badge: `Retake recorded · ${latest.grade}`,
+        detail: `Attempts: ${history.map(item => item.grade).join(' → ')} · repeat policy unconfirmed`
+      };
+    }
+    return {
+      status: 'passed',
+      badge: `Passed · ${latest.grade}`,
+      detail: `Completed · ${latest.grade} (${latest.academicYear} ${latest.term})`
+    };
+  }
+  if (inProgressIds.has(courseId)) {
+    return {
+      status: 'in_progress',
+      badge: 'In progress',
+      detail: 'Current term only — not completed and does not satisfy prerequisites'
+    };
+  }
+  return {
+    status: 'not_completed',
+    badge: 'Not yet completed',
+    detail: 'No saved grade recorded yet'
+  };
+}
+
 async function loadAcademicProgress() {
   const root = document.querySelector('.academic-progress-card'); if (!root) return;
-  try { academicState = await api('/student/academic-progress'); renderAcademicProgress(root); }
-  catch (error) { root.innerHTML = `<h2>My academic progress</h2><p class="error">${escapeHtml(error.message)}</p>`; }
+  try {
+    academicState = await api('/student/academic-progress');
+    hasUnsavedAcademicChanges = false;
+    renderAcademicProgress(root);
+  } catch (error) {
+    root.innerHTML = `<h2>My academic progress</h2><p class="error">${escapeHtml(error.message)}</p>`;
+  }
 }
+
 function renderAcademicProgress(root) {
   const selected = Number(academicState.profile?.programId || 0);
   const selectedProgram = academicState.programs.find(program => Number(program.id) === selected);
   const programOptions = academicState.programs.map(program => `<option value="${program.id}" ${Number(program.id) === selected ? 'selected' : ''}>${escapeHtml(program.name)} · ${escapeHtml(program.facultyName)}</option>`).join('');
   const courses = academicState.courses.map(course => `<option value="${course.id}">${escapeHtml(course.code)} — ${escapeHtml(course.name)} (${course.credits} credits)</option>`).join('');
-  const attempts = academicState.attempts.filter(attempt => attempt.programId === selected);
+  const attempts = academicState.attempts.filter(attempt => Number(attempt.programId) === selected);
   const attemptsByCourse = new Map();
   for (const attempt of attempts) {
     const id = Number(attempt.programCourseId);
@@ -91,66 +225,471 @@ function renderAcademicProgress(root) {
     history.push(attempt);
     attemptsByCourse.set(id, history);
   }
-  const failedCount = [...attemptsByCourse.values()].filter(history => history.at(-1)?.grade === 'F').length;
-  const passedCount = [...attemptsByCourse.values()].filter(history => history.some(item => item.grade !== 'F')).length;
+  const inProgressIds = readInProgressSet(selected);
+  for (const courseId of [...inProgressIds]) {
+    if (attemptsByCourse.has(courseId)) inProgressIds.delete(courseId);
+  }
+  writeInProgressSet(selected, inProgressIds);
+
+  const classifiedCourses = academicState.courses.map(course => {
+    const history = attemptsByCourse.get(Number(course.id)) || [];
+    return { ...course, history, classification: classifyProgramCourse(course, history, inProgressIds) };
+  });
+  const passedCourses = classifiedCourses.filter(item => item.classification.status === 'passed');
+  const retakeCourses = classifiedCourses.filter(item => item.classification.status === 'retake');
+  const failedCourses = classifiedCourses.filter(item => item.classification.status === 'failed');
+  const inProgressCourses = classifiedCourses.filter(item => item.classification.status === 'in_progress');
+  const notCompletedCourses = classifiedCourses.filter(item => item.classification.status === 'not_completed');
+
+  const passedCount = passedCourses.length;
+  const retakeCount = retakeCourses.length;
+  const failedCount = failedCourses.length;
+  const inProgressCount = inProgressCourses.length;
+  const notCompletedCount = notCompletedCourses.length;
+  const totalProgramCourses = classifiedCourses.length;
+  const passedPercent = totalProgramCourses ? Math.round((passedCount / totalProgramCourses) * 100) : 0;
+
   const profileStepsComplete = [selected > 0, attempts.length > 0].filter(Boolean).length;
   const profilePercent = Math.round(profileStepsComplete / 2 * 100);
-  root.innerHTML = `<h2>My academic progress</h2><p class="future-note">Your academic history is self-reported and is not an official university record.</p>
-    <form id="academic-progress-form"><fieldset class="academic-profile-settings"><legend>Your study plan</legend><div class="academic-setup-progress"><div><strong>Academic profile setup</strong><span>${profileStepsComplete} of 2 tasks complete</span></div><progress max="2" value="${profileStepsComplete}" aria-label="${profileStepsComplete} of 2 profile setup tasks complete"></progress><p>This indicator tracks profile setup only. Your self-reported history is not an official university record.</p></div><label>Program<select name="programId" required><option value="">Choose your program</option>${programOptions}</select></label>
-    <p class="academic-profile-faculty">Faculty <strong>${escapeHtml(selectedProgram?.facultyName || academicState.profile?.facultyName || 'Choose a program')}</strong></p>
-</fieldset>
-    <section class="academic-task-grid" aria-label="Academic profile tasks"><article class="academic-task-card"><strong>Choose or confirm your program</strong><p>${selectedProgram ? escapeHtml(selectedProgram.facultyName) + " - " + escapeHtml(selectedProgram.name) : "Select your faculty and program; you can edit these later."}</p><button class="button secondary" type="button" data-focus-program>Choose or edit program</button><span>${selected ? "Complete" : "Next"}</span></article><article class="academic-task-card"><strong>Record courses and retakes</strong><p>${attempts.length} course attempts - ${passedCount} passed courses - ${failedCount} failed attempts</p><button class="button secondary" type="button" data-focus-course>Add or edit courses</button><span>${attempts.length ? "Complete" : "Next"}</span></article><article class="academic-task-card"><strong>Review and save</strong><p>Save your self-reported profile after reviewing these entries.</p><button class="button primary" type="submit" form="academic-progress-form">Review and save</button><span>${profileStepsComplete === 2 ? "Complete" : "Remaining"}</span></article></section>
-    <section class="academic-progress-overview" aria-label="Academic profile summary"><div class="academic-progress-heading"><div><span class="eyebrow">PROFILE SUMMARY</span><h3>${escapeHtml(selectedProgram?.name || "Choose a program to begin")}</h3></div><span class="progress-orbit" style="--progress-value:${profilePercent}%" aria-label="${profilePercent}% profile setup complete"><span>${profilePercent}%</span></span></div><div class="academic-record-summary"><span><strong>${attempts.length}</strong> course records saved</span><span><strong>${passedCount}</strong> passed</span><span><strong>${failedCount}</strong> failed</span><span><strong>${attempts.filter(item => !item.grade).length}</strong> without outcome</span><span><strong>${2 - profileStepsComplete}</strong> profile tasks remaining</span></div></section>
-    <section class="academic-history"><h3>Your course history</h3><p>Each result is saved by course, grade, year, and term. Add another result for a retake.</p><div class="academic-attempt-list">${attempts.map((attempt,index) => `<div class="academic-attempt-row"><span>${escapeHtml(attempt.code)} · ${escapeHtml(attempt.courseName)} — ${escapeHtml(attempt.grade === 'F' ? 'Failed - F - Retake required' : attempt.grade)}, ${attempt.academicYear} ${escapeHtml(attempt.term)}</span><button type="button" class="button secondary" data-remove-attempt="${index}" aria-label="Remove ${escapeHtml(attempt.code)} ${escapeHtml(attempt.grade)} result">Remove</button></div>`).join('') || '<p class="empty">No results yet. Add your first course result below.</p>'}</div></section>
-    <fieldset class="academic-attempt-editor"><legend>Add a course result</legend><p>Choose the course and enter the result shown in your records.</p><label>Course<select name="programCourseId" required><option value="">Choose a course</option>${courses}</select></label><label>Outcome<select name="grade" required><option value="">Choose outcome</option>${['A+','A','A-','B+','B','B-','C+','C','C-','D+','D','D-','F'].map(g => `<option>${g}</option>`).join('')}<option value="__no_result">No result / not completed</option></select></label><label>Academic year<input name="academicYear" type="number" min="2000" max="2200" required value="${new Date().getFullYear()}"></label><label>Term<input name="term" maxlength="40" required placeholder="Fall, Spring, or Summer"></label><button class="button secondary" type="button" data-add-attempt>Add result</button></fieldset>
-    <div class="academic-save-bar"><p class="academic-progress-message" role="status" aria-live="polite">Your changes are saved only after you choose Save.</p><button class="button primary" type="submit">Save profile &amp; progress</button></div></form>
-    <dialog class="academic-setup-dialog" data-setup-dialog><form><p class="eyebrow">GUIDED SETUP · STEP <span data-step-number>1</span> OF 4</p><button class="button secondary" type="button" data-save-later>Finish later</button><section data-wizard-step="1"><h3>Choose your program</h3><p>You can change this later. Your selection is self-reported.</p><label>Program<select data-wizard-program><option value="">Choose your program</option>${programOptions}</select></label></section><section data-wizard-step="2" hidden><h3>Select courses</h3><label>Search by code or name<input type="search" data-wizard-search placeholder="Find courses"></label><div data-wizard-courses></div></section><section data-wizard-step="3" hidden><h3>Record outcomes</h3><p>Passed, failed (F), and no result remain distinct. Retakes are separate attempts.</p><div data-wizard-attempts></div></section><section data-wizard-step="4" hidden><h3>Review and save</h3><p>Your academic history is self-reported, not an official university record.</p><div data-wizard-review></div></section><p role="status" aria-live="polite" data-wizard-status></p><div class="academic-step-actions"><button class="button secondary" type="button" data-wizard-back>Back</button><button class="button primary" type="button" data-wizard-next>Continue</button><button class="button primary" type="button" data-wizard-save hidden>Save profile</button></div></form></dialog>
-`;
+  const inProgressStorageNotice = isPreviewMode()
+    ? 'In-progress courses stay in browser memory for this local preview only and clear on reload or reset. They never count as passed and never satisfy prerequisites.'
+    : 'In-progress courses are stored temporarily in this browser tab session (sessionStorage) and clear when you close the tab or sign out. They are not saved to your academic record, never count as passed, and never satisfy prerequisites.';
+
+  const nextActionCopy = !selected
+    ? 'Step 1: Choose your faculty and program below or launch Guided Setup to load your curriculum courses.'
+    : hasUnsavedAcademicChanges
+      ? 'You have unsaved changes in your course history. Review your entries and choose Save profile & progress below.'
+      : failedCount > 0
+        ? `${failedCount} course${failedCount === 1 ? '' : 's'} marked Failed - F - Retake required (${failedCourses.slice(0, 3).map(c => escapeHtml(c.code)).join(', ')}). Log a retake attempt below or inspect prerequisite chains in the Study Plan Portal.`
+        : inProgressCount > 0
+          ? `${inProgressCount} course${inProgressCount === 1 ? '' : 's'} marked In progress (temporary — not counted as completed). Enter final grades only after results are officially posted.`
+          : totalProgramCourses > 0 && passedCount === totalProgramCourses
+            ? 'All listed program courses have a single saved passing attempt (self-reported). Keep your history updated if anything changes.'
+            : 'Use the course completion tracker below to mark in-progress courses, log completed grades, or browse prerequisite chains in the Study Plan Portal.';
+
+  const visibleTrackerCourses = classifiedCourses.filter(course => {
+    const matchesStatus = trackerState.status === 'all'
+      || (trackerState.status === 'passed' && (course.classification.status === 'passed' || course.classification.status === 'retake'))
+      || course.classification.status === trackerState.status;
+    const q = trackerState.search.trim().toLowerCase();
+    const matchesQuery = !q || `${course.code} ${course.name}`.toLowerCase().includes(q);
+    return matchesStatus && matchesQuery;
+  });
+
+  root.innerHTML = `<h2>My academic progress</h2>
+    <p class="future-note">Your academic history is self-reported and is not an official university record. Courses marked in progress or without a grade are never counted as completed.</p>
+    <form id="academic-progress-form">
+      <fieldset class="academic-profile-settings"><legend>Your study plan</legend>
+        <div class="academic-setup-progress">
+          <div><strong>Academic profile setup</strong><span>${profileStepsComplete} of 2 tasks complete</span></div>
+          <progress max="2" value="${profileStepsComplete}" aria-label="${profileStepsComplete} of 2 profile setup tasks complete"></progress>
+          <p>This indicator tracks profile setup only. Your self-reported history is not an official university record.</p>
+        </div>
+        <label>Program<select name="programId" required><option value="">Choose your program</option>${programOptions}</select></label>
+        <p class="academic-profile-faculty">Faculty <strong>${escapeHtml(selectedProgram?.facultyName || academicState.profile?.facultyName || 'Choose a program')}</strong></p>
+      </fieldset>
+
+      <section class="academic-task-grid" aria-label="Academic profile tasks">
+        <article class="academic-task-card"><strong>Choose or confirm your program</strong><p>${selectedProgram ? escapeHtml(selectedProgram.facultyName) + ' - ' + escapeHtml(selectedProgram.name) : 'Select your faculty and program; you can edit these later.'}</p><button class="button secondary" type="button" data-focus-program>Choose or edit program</button><span>${selected ? 'Complete' : 'Next'}</span></article>
+        <article class="academic-task-card"><strong>Record courses and retakes</strong><p>${attempts.length} saved attempts · ${passedCount} passed${retakeCount ? ` · ${retakeCount} retake pending policy` : ''} · ${failedCount} failed · ${inProgressCount} in progress</p><button class="button secondary" type="button" data-focus-course>Guided course setup</button><span>${attempts.length ? 'Complete' : 'Next'}</span></article>
+        <article class="academic-task-card"><strong>Review and save</strong><p>Save your self-reported profile after reviewing these entries.</p><button class="button primary" type="submit" form="academic-progress-form">Review and save</button><span>${profileStepsComplete === 2 && !hasUnsavedAcademicChanges ? 'Complete' : hasUnsavedAcademicChanges ? 'Unsaved edits' : 'Remaining'}</span></article>
+      </section>
+
+      <section class="academic-progress-overview" aria-label="Course completion overview">
+        <div class="academic-progress-heading">
+          <div>
+            <span class="eyebrow">COURSE COMPLETION OVERVIEW</span>
+            <h3>${escapeHtml(selectedProgram?.name || 'Choose a program to begin')}</h3>
+            <p class="academic-progress-caveat">Completed count reflects single passing self-reported attempts; retakes with multiple attempts remain flagged until repeat rules are verified.</p>
+          </div>
+          <span class="progress-orbit" style="--progress-value:${totalProgramCourses ? passedPercent : profilePercent}%" aria-label="${totalProgramCourses ? `${passedPercent}% of program courses with a single passing attempt` : `${profilePercent}% profile setup complete`}"><span>${totalProgramCourses ? `${passedPercent}%` : `${profilePercent}%`}</span></span>
+        </div>
+        ${totalProgramCourses ? `<div class="academic-progress-track"><progress max="${totalProgramCourses}" value="${passedCount}" aria-label="${passedCount} of ${totalProgramCourses} courses recorded as passed"></progress><div class="academic-progress-numbers"><span><strong>${passedCount}</strong> of ${totalProgramCourses} courses passed${retakeCount ? ` (+ ${retakeCount} retake pending repeat policy)` : ''}</span><span><strong>${notCompletedCount}</strong> not yet completed</span></div></div>` : ''}
+        <div class="academic-status-pills" role="group" aria-label="Filter courses by completion status">
+          <button type="button" class="status-pill${trackerState.status === 'all' ? ' is-active' : ''}" data-tracker-status="all" aria-pressed="${trackerState.status === 'all'}"><strong>${totalProgramCourses}</strong><span>All courses</span></button>
+          <button type="button" class="status-pill status-pill--passed${trackerState.status === 'passed' ? ' is-active' : ''}" data-tracker-status="passed" aria-pressed="${trackerState.status === 'passed'}"><strong>${passedCount}</strong><span>Passed${retakeCount ? ` (+${retakeCount} retake)` : ''}</span></button>
+          <button type="button" class="status-pill status-pill--failed${trackerState.status === 'failed' ? ' is-active' : ''}" data-tracker-status="failed" aria-pressed="${trackerState.status === 'failed'}"><strong>${failedCount}</strong><span>Failed · Retake</span></button>
+          <button type="button" class="status-pill status-pill--progress${trackerState.status === 'in_progress' ? ' is-active' : ''}" data-tracker-status="in_progress" aria-pressed="${trackerState.status === 'in_progress'}"><strong>${inProgressCount}</strong><span>In progress</span></button>
+          <button type="button" class="status-pill status-pill--remaining${trackerState.status === 'not_completed' ? ' is-active' : ''}" data-tracker-status="not_completed" aria-pressed="${trackerState.status === 'not_completed'}"><strong>${notCompletedCount}</strong><span>Not completed</span></button>
+        </div>
+        <div class="academic-next-steps" role="note">
+          <div>
+            <strong>What you can do next</strong>
+            <p>${nextActionCopy}</p>
+          </div>
+          <div class="academic-next-actions">
+            <a class="button secondary" href="${portalPath('student')}">Open Study Plan</a>
+            <button type="button" class="button secondary" data-jump-editor>Add course result</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="academic-course-tracker" aria-label="Program course completion tracker">
+        <div class="tracker-header">
+          <div>
+            <h3>Program courses &amp; completion status</h3>
+            <p class="muted">${escapeHtml(inProgressStorageNotice)}</p>
+          </div>
+          <label class="tracker-search-label">Find course
+            <input type="search" data-tracker-search placeholder="Code or course name" value="${escapeHtml(trackerState.search)}">
+          </label>
+        </div>
+        <div class="tracker-course-list" aria-live="polite">
+          ${selected === 0
+            ? '<p class="empty">Choose a program above to see your curriculum courses and track completion.</p>'
+            : visibleTrackerCourses.length
+              ? visibleTrackerCourses.map(course => {
+                const { status, badge, detail } = course.classification;
+                const termText = course.yearNo && course.semesterNo ? `Y${course.yearNo} S${course.semesterNo} · ` : '';
+                const canToggleInProgress = status === 'not_completed' || status === 'in_progress';
+                const actionLabel = status === 'failed' ? 'Log retake' : status === 'in_progress' ? 'Enter final grade' : status === 'not_completed' ? 'Log result' : 'Add retake';
+                return `<article class="tracker-course-row" data-course-status="${escapeHtml(status)}">
+                  <div class="tracker-course-main">
+                    <div class="tracker-course-title">
+                      <span class="tracker-code">${escapeHtml(course.code)}</span>
+                      <strong>${escapeHtml(course.name)}</strong>
+                      <span class="tracker-meta">${escapeHtml(termText)}${escapeHtml(course.credits)} credits</span>
+                    </div>
+                    <p class="tracker-course-detail">${escapeHtml(detail)}</p>
+                  </div>
+                  <div class="tracker-course-actions">
+                    <span class="completion-badge completion-badge--${escapeHtml(status)}">${escapeHtml(badge)}</span>
+                    ${canToggleInProgress ? `<button type="button" class="button secondary" data-toggle-in-progress="${escapeHtml(course.id)}">${status === 'in_progress' ? 'Clear in-progress' : 'Mark in progress'}</button>` : ''}
+                    <button type="button" class="button secondary" data-prefill-course="${escapeHtml(course.id)}">${actionLabel}</button>
+                  </div>
+                </article>`;
+              }).join('')
+              : '<p class="empty">No courses match the active status filter or search query.</p>'}
+        </div>
+      </section>
+
+      <section class="academic-history">
+        <h3>Your saved attempt history</h3>
+        <p>Each result is saved by course, grade, year, and term. Retakes are kept as separate attempts.</p>
+        <div class="academic-history-controls">
+          <label>Search attempts<input type="search" data-history-search placeholder="Filter by code or course name"></label>
+          <label>Outcome<select data-history-filter><option value="all">All attempts</option><option value="passed">Passed (A+–D)</option><option value="failed">Failed (F · Retake)</option></select></label>
+        </div>
+        <div class="academic-attempt-list">${attempts.map((attempt, index) => {
+          const isFailed = attempt.grade === 'F';
+          return `<div class="academic-attempt-row" data-outcome="${isFailed ? 'failed' : 'passed'}" data-code="${escapeHtml(attempt.code.toLowerCase())}" data-name="${escapeHtml(attempt.courseName.toLowerCase())}">
+            <span><strong>${escapeHtml(attempt.code)}</strong> · ${escapeHtml(attempt.courseName)} — ${escapeHtml(isFailed ? 'Failed - F - Retake required' : attempt.grade)}, ${escapeHtml(attempt.academicYear)} ${escapeHtml(attempt.term)}</span>
+            <button type="button" class="button secondary" data-prefill-course="${escapeHtml(attempt.programCourseId)}" aria-label="Add retake for ${escapeHtml(attempt.code)}">Retake</button>
+            <button type="button" class="button secondary" data-remove-attempt="${index}" aria-label="Remove ${escapeHtml(attempt.code)} ${escapeHtml(attempt.grade)} result">Remove</button>
+          </div>`;
+        }).join('') || '<p class="empty">No saved attempts yet. Add your first course result below.</p>'}</div>
+      </section>
+
+      <fieldset class="academic-attempt-editor" id="academic-attempt-editor"><legend>Add a course result</legend>
+        <p>Choose the course and enter the final grade from your records, or mark it in progress for the current term (not counted as completed).</p>
+        <label>Course<select name="programCourseId"><option value="">Choose a course</option>${courses}</select></label>
+        <label>Outcome<select name="grade"><option value="">Choose outcome</option>${GRADE_OPTIONS.map(g => `<option value="${g}">${g === 'F' ? 'F — Failed (Retake required)' : g}</option>`).join('')}<option value="__in_progress">In progress (current term — not completed)</option></select></label>
+        <label>Academic year<input name="academicYear" type="number" min="2000" max="2200" value="${new Date().getFullYear()}"></label>
+        <label>Term<input name="term" maxlength="40" placeholder="Fall, Spring, or Summer"></label>
+        <button class="button secondary" type="button" data-add-attempt>Add result</button>
+      </fieldset>
+
+      <div class="academic-save-bar"><p class="academic-progress-message" role="status" aria-live="polite">${hasUnsavedAcademicChanges ? 'You have unsaved changes. Choose Save profile & progress when ready.' : 'Your changes are saved only after you choose Save.'}</p><button class="button primary" type="submit">Save profile &amp; progress</button></div>
+    </form>
+
+    <dialog class="academic-setup-dialog" data-setup-dialog><form>
+      <p class="eyebrow">GUIDED SETUP · STEP <span data-step-number>1</span> OF 4</p>
+      <button class="button secondary" type="button" data-save-later>Finish later</button>
+      <section data-wizard-step="1"><h3>Choose your program</h3><p>You can change this later. Your selection is self-reported.</p><label>Program<select data-wizard-program><option value="">Choose your program</option>${programOptions}</select></label></section>
+      <section data-wizard-step="2" hidden><h3>Select courses</h3><label>Search by code or name<input type="search" data-wizard-search placeholder="Find courses"></label><div data-wizard-courses></div></section>
+      <section data-wizard-step="3" hidden><h3>Record outcomes</h3><p>Select the exact grade from your records. Failed (F) and in-progress courses remain distinct and never count as completed.</p><div data-wizard-attempts></div></section>
+      <section data-wizard-step="4" hidden><h3>Review and save</h3><p>Your academic history is self-reported, not an official university record.</p><div data-wizard-review></div></section>
+      <p role="status" aria-live="polite" data-wizard-status></p>
+      <div class="academic-step-actions"><button class="button secondary" type="button" data-wizard-back>Back</button><button class="button primary" type="button" data-wizard-next>Continue</button><button class="button primary" type="button" data-wizard-save hidden>Save profile</button></div>
+    </form></dialog>
+  `;
+
   const form = root.querySelector('form');
-  const setup=root.querySelector('[data-setup-dialog]'),wizard=setup.querySelector('form');let wizardStep=1,chosen=new Set(attempts.map(a=>Number(a.programCourseId)));
-  let wizardDraft=attempts.map(a=>({...a}));let wizardCourses=academicState.courses;
-  const drawWizard=()=>{wizard.querySelectorAll('[data-wizard-step]').forEach(panel=>panel.hidden=Number(panel.dataset.wizardStep)!==wizardStep);wizard.querySelector('[data-step-number]').textContent=wizardStep;wizard.querySelector('[data-wizard-back]').hidden=wizardStep===1;wizard.querySelector('[data-wizard-next]').hidden=wizardStep===4;wizard.querySelector('[data-wizard-save]').hidden=wizardStep!==4;if(wizardStep===2){const query=wizard.querySelector('[data-wizard-search]').value.trim().toLowerCase();wizard.querySelector('[data-wizard-courses]').innerHTML=wizardCourses.filter(c=>!query||(c.code+' '+c.name).toLowerCase().includes(query)).map(c=>`<label class="academic-course-option"><input type="checkbox" value="${c.id}" ${chosen.has(Number(c.id))?'checked':''}> <strong>${escapeHtml(c.code)}</strong> · ${escapeHtml(c.name)}</label>`).join('')||'<p class="empty">No matching courses in this program.</p>';}if(wizardStep===3)wizard.querySelector('[data-wizard-attempts]').innerHTML=[...chosen].map(id=>{const course=wizardCourses.find(c=>Number(c.id)===id),courseAttempts=wizardDraft.filter(a=>Number(a.programCourseId)===id);return course?`<fieldset><legend>${escapeHtml(course.code)} · ${escapeHtml(course.name)}</legend>${courseAttempts.map((attempt,index)=>`<label>Attempt ${index+1} outcome<select data-result-outcome="${id}" data-attempt-index="${index}"><option value="none" ${!attempt.grade?'selected':''}>No result recorded / not completed</option><option value="passed" ${attempt.grade&&attempt.grade!=='F'?'selected':''}>Completed and passed</option><option value="failed" ${attempt.grade==='F'?'selected':''}>Failed · F · Retake required</option></select></label><label>Academic year<input data-result-year="${id}" data-attempt-index="${index}" type="number" min="2000" max="2200" value="${attempt.academicYear||new Date().getFullYear()}"></label><label>Term<input data-result-term="${id}" data-attempt-index="${index}" maxlength="40" value="${escapeHtml(attempt.term||'')}"></label>`).join('')}<button type="button" data-add-retake="${id}">Add retake attempt</button></fieldset>`:''}).join('')||'<p>Select courses in the previous step.</p>';if(wizardStep===4)wizard.querySelector('[data-wizard-review]').innerHTML=`<p>${escapeHtml(wizard.querySelector('[data-wizard-program]').selectedOptions[0]?.textContent||'No program selected')} · ${wizardDraft.length} attempts selected.</p>${wizardDraft.map(a=>`<p>${escapeHtml(a.code)} · ${escapeHtml(a.courseName)} — ${a.grade==='F'?'Failed - F - Retake required':escapeHtml(a.grade||'No result')}, ${a.academicYear} ${escapeHtml(a.term)}</p>`).join('')}`;};
-  wizard.querySelector('[data-save-later]').addEventListener('click',()=>setup.close());wizard.querySelector('[data-wizard-search]').addEventListener('input',drawWizard);wizard.querySelector('[data-wizard-courses]').addEventListener('change',event=>{if(!event.target.matches('input[type=checkbox]'))return;const id=Number(event.target.value),programId=Number(wizard.querySelector('[data-wizard-program]').value);if(event.target.checked){chosen.add(id);const course=wizardCourses.find(c=>Number(c.id)===id);if(course&&!wizardDraft.some(a=>Number(a.programCourseId)===id))wizardDraft.push({programId,programCourseId:id,code:course.code,courseName:course.name,grade:'',academicYear:new Date().getFullYear(),term:''});}else{chosen.delete(id);wizardDraft=wizardDraft.filter(a=>Number(a.programCourseId)!==id);} });wizard.querySelector('[data-wizard-attempts]').addEventListener('input',event=>{const id=Number(event.target.dataset.resultOutcome||event.target.dataset.resultYear||event.target.dataset.resultTerm),index=Number(event.target.dataset.attemptIndex);if(!id||!wizardDraft.filter(a=>Number(a.programCourseId)===id)[index])return;const item=wizardDraft.filter(a=>Number(a.programCourseId)===id)[index];if(event.target.matches('[data-result-outcome]'))item.grade=event.target.value==='failed'?'F':event.target.value==='none'?'':item.grade||'B';if(event.target.matches('[data-result-year]'))item.academicYear=Number(event.target.value);if(event.target.matches('[data-result-term]'))item.term=event.target.value;});wizard.querySelector('[data-wizard-attempts]').addEventListener('click',event=>{const button=event.target.closest('[data-add-retake]');if(!button)return;const id=Number(button.dataset.addRetake),course=wizardCourses.find(c=>Number(c.id)===id);if(course)wizardDraft.push({programId:Number(wizard.querySelector('[data-wizard-program]').value),programCourseId:id,code:course.code,courseName:course.name,grade:'',academicYear:new Date().getFullYear(),term:''});drawWizard();});wizard.querySelector('[data-wizard-back]').addEventListener('click',()=>{wizardStep=Math.max(1,wizardStep-1);drawWizard();});wizard.querySelector('[data-wizard-next]').addEventListener('click',async()=>{const message=wizard.querySelector('[data-wizard-status]');if(wizardStep===1){const programId=Number(wizard.querySelector('[data-wizard-program]').value);if(!programId){wizard.querySelector('[data-wizard-program]').focus();return;}if(programId!==selected){try{message.textContent='Loading courses for this program…';const result=await api(`/student/academic-progress?programId=${encodeURIComponent(programId)}`);wizardCourses=result.courses;wizardDraft=result.attempts.filter(a=>Number(a.programId)===programId).map(a=>({...a}));chosen=new Set(wizardDraft.map(a=>Number(a.programCourseId)));message.textContent='';}catch(error){message.textContent=error.message;return;}}}wizardStep=Math.min(4,wizardStep+1);drawWizard();});wizard.querySelector('[data-wizard-save]').addEventListener('click',async()=>{const programId=Number(wizard.querySelector('[data-wizard-program]').value),message=wizard.querySelector('[data-wizard-status]'),button=wizard.querySelector('[data-wizard-save]');if(!programId){wizardStep=1;drawWizard();return;}const submitted=wizardDraft.filter(a=>Number(a.programId)===programId&&a.grade).map(({id,programCourseId,grade,academicYear,term})=>({...id?{id}:{},programCourseId,grade,academicYear,term}));button.disabled=true;message.textContent='Saving your profile and course history…';try{academicState=await api('/student/academic-progress',{method:'PUT',body:JSON.stringify({programId,attempts:submitted})});setup.close();renderAcademicProgress(root);}catch(error){message.textContent=error.message+' Saved records are unchanged.';button.disabled=false;}});
-  root.querySelectorAll('[data-focus-program],[data-focus-course]').forEach(button=>button.addEventListener('click',()=>{wizardStep=button.hasAttribute('data-focus-program')?1:2;const select=wizard.querySelector('[data-wizard-program]');select.value=String(selected||'');if(wizardStep===2){wizardCourses=academicState.courses;wizardDraft=attempts.map(a=>({...a}));chosen=new Set(wizardDraft.map(a=>Number(a.programCourseId)));}setup.showModal();drawWizard();}));
-  const filterHistory=()=>{const query=root.querySelector('[data-history-search]')?.value.trim().toLowerCase()||'',outcome=root.querySelector('[data-history-filter]')?.value||'all',year=root.querySelector('[data-history-year]')?.value||'all',term=root.querySelector('[data-history-term]')?.value||'all';root.querySelectorAll('.academic-attempt-row[data-code]').forEach(row=>{row.hidden=!(row.dataset.code.includes(query)||row.dataset.name.includes(query))||!(outcome==='all'||row.dataset.outcome===outcome||outcome==='ungraded'&&!row.dataset.grade)||!(year==='all'||row.dataset.year===year)||!(term==='all'||row.dataset.term===term);});};
-  root.querySelectorAll('[data-history-search],[data-history-filter],[data-history-year],[data-history-term]').forEach(control=>control.addEventListener('input',filterHistory));
-  root.querySelectorAll('[data-edit-attempt]').forEach(button=>button.addEventListener('click',()=>{const attempt=attempts[Number(button.dataset.editAttempt)];if(!attempt)return;const value=prompt('Enter grade (A+ through D-, F), or blank for no result.',attempt.grade||'');if(value===null)return;const grade=value.trim().toUpperCase();if(grade&&!['A+','A','A-','B+','B','B-','C+','C','C-','D+','D','D-','F'].includes(grade)){alert('Enter a supported grade.');return;}academicState.attempts=academicState.attempts.map(item=>item===attempt?{...item,grade}:item);renderAcademicProgress(root);}));
-  form.addEventListener('input', () => {
-    const complete = [Boolean(Number(form.elements.programId.value)), academicState.attempts.some(item => item.programId === Number(form.elements.programId.value))].filter(Boolean).length;
+  const setup = root.querySelector('[data-setup-dialog]');
+  const wizard = setup.querySelector('form');
+  let wizardStep = 1;
+  let chosen = new Set(attempts.map(a => Number(a.programCourseId)));
+  let wizardDraft = attempts.map(a => ({ ...a }));
+  let wizardCourses = academicState.courses;
+
+  const drawWizard = () => {
+    wizard.querySelectorAll('[data-wizard-step]').forEach(panel => panel.hidden = Number(panel.dataset.wizardStep) !== wizardStep);
+    wizard.querySelector('[data-step-number]').textContent = wizardStep;
+    wizard.querySelector('[data-wizard-back]').hidden = wizardStep === 1;
+    wizard.querySelector('[data-wizard-next]').hidden = wizardStep === 4;
+    wizard.querySelector('[data-wizard-save]').hidden = wizardStep !== 4;
+    if (wizardStep === 2) {
+      const query = wizard.querySelector('[data-wizard-search]').value.trim().toLowerCase();
+      wizard.querySelector('[data-wizard-courses]').innerHTML = wizardCourses.filter(c => !query || (`${c.code} ${c.name}`).toLowerCase().includes(query)).map(c => `<label class="academic-course-option"><input type="checkbox" value="${c.id}" ${chosen.has(Number(c.id)) ? 'checked' : ''}> <strong>${escapeHtml(c.code)}</strong> · ${escapeHtml(c.name)}</label>`).join('') || '<p class="empty">No matching courses in this program.</p>';
+    }
+    if (wizardStep === 3) {
+      wizard.querySelector('[data-wizard-attempts]').innerHTML = [...chosen].map(id => {
+        const course = wizardCourses.find(c => Number(c.id) === id);
+        const courseAttempts = wizardDraft.filter(a => Number(a.programCourseId) === id);
+        return course ? `<fieldset><legend>${escapeHtml(course.code)} · ${escapeHtml(course.name)}</legend>${courseAttempts.map((attempt, index) => `<label>Attempt ${index + 1} outcome<select data-result-outcome="${id}" data-attempt-index="${index}"><option value="" ${!attempt.grade ? 'selected' : ''}>In progress / no grade recorded (not completed)</option>${GRADE_OPTIONS.map(g => `<option value="${g}" ${attempt.grade === g ? 'selected' : ''}>${g === 'F' ? 'F — Failed · Retake required' : `Completed · ${g}`}</option>`).join('')}</select></label><label>Academic year<input data-result-year="${id}" data-attempt-index="${index}" type="number" min="2000" max="2200" value="${attempt.academicYear || new Date().getFullYear()}"></label><label>Term<input data-result-term="${id}" data-attempt-index="${index}" maxlength="40" value="${escapeHtml(attempt.term || '')}" placeholder="Fall, Spring, or Summer"></label>`).join('')}<button type="button" class="button secondary" data-add-retake="${id}">Add retake attempt</button></fieldset>` : '';
+      }).join('') || '<p>Select courses in the previous step.</p>';
+    }
+    if (wizardStep === 4) {
+      const savedReady = wizardDraft.filter(a => a.grade);
+      const pendingLocal = wizardDraft.filter(a => !a.grade);
+      wizard.querySelector('[data-wizard-review]').innerHTML = `<p>${escapeHtml(wizard.querySelector('[data-wizard-program]').selectedOptions[0]?.textContent || 'No program selected')} · ${savedReady.length} graded attempts to save${pendingLocal.length ? ` · ${pendingLocal.length} kept as in-progress (not saved as completed)` : ''}.</p>${wizardDraft.map(a => `<p>${escapeHtml(a.code)} · ${escapeHtml(a.courseName)} — ${a.grade === 'F' ? 'Failed - F - Retake required' : a.grade ? escapeHtml(a.grade) : 'In progress / no grade recorded (not completed)'}, ${a.academicYear} ${escapeHtml(a.term || 'Current')}</p>`).join('')}`;
+    }
+  };
+
+  wizard.querySelector('[data-save-later]').addEventListener('click', () => setup.close());
+  wizard.querySelector('[data-wizard-search]').addEventListener('input', drawWizard);
+  wizard.querySelector('[data-wizard-courses]').addEventListener('change', event => {
+    if (!event.target.matches('input[type=checkbox]')) return;
+    const id = Number(event.target.value);
+    const programId = Number(wizard.querySelector('[data-wizard-program]').value);
+    if (event.target.checked) {
+      chosen.add(id);
+      const course = wizardCourses.find(c => Number(c.id) === id);
+      if (course && !wizardDraft.some(a => Number(a.programCourseId) === id)) {
+        wizardDraft.push({ programId, programCourseId: id, code: course.code, courseName: course.name, grade: '', academicYear: new Date().getFullYear(), term: 'Fall' });
+      }
+    } else {
+      chosen.delete(id);
+      wizardDraft = wizardDraft.filter(a => Number(a.programCourseId) !== id);
+    }
+  });
+  wizard.querySelector('[data-wizard-attempts]').addEventListener('input', event => {
+    const id = Number(event.target.dataset.resultOutcome || event.target.dataset.resultYear || event.target.dataset.resultTerm);
+    const index = Number(event.target.dataset.attemptIndex);
+    const item = wizardDraft.filter(a => Number(a.programCourseId) === id)[index];
+    if (!id || !item) return;
+    if (event.target.matches('[data-result-outcome]')) item.grade = event.target.value;
+    if (event.target.matches('[data-result-year]')) item.academicYear = Number(event.target.value);
+    if (event.target.matches('[data-result-term]')) item.term = event.target.value;
+  });
+  wizard.querySelector('[data-wizard-attempts]').addEventListener('click', event => {
+    const button = event.target.closest('[data-add-retake]');
+    if (!button) return;
+    const id = Number(button.dataset.addRetake);
+    const course = wizardCourses.find(c => Number(c.id) === id);
+    if (course) wizardDraft.push({ programId: Number(wizard.querySelector('[data-wizard-program]').value), programCourseId: id, code: course.code, courseName: course.name, grade: '', academicYear: new Date().getFullYear(), term: 'Fall' });
+    drawWizard();
+  });
+  wizard.querySelector('[data-wizard-back]').addEventListener('click', () => { wizardStep = Math.max(1, wizardStep - 1); drawWizard(); });
+  wizard.querySelector('[data-wizard-next]').addEventListener('click', async () => {
+    const message = wizard.querySelector('[data-wizard-status]');
+    if (wizardStep === 1) {
+      const programId = Number(wizard.querySelector('[data-wizard-program]').value);
+      if (!programId) { wizard.querySelector('[data-wizard-program]').focus(); return; }
+      if (programId !== selected) {
+        try {
+          message.textContent = 'Loading courses for this program…';
+          const result = await api(`/student/academic-progress?programId=${encodeURIComponent(programId)}`);
+          wizardCourses = result.courses;
+          wizardDraft = result.attempts.filter(a => Number(a.programId) === programId).map(a => ({ ...a }));
+          chosen = new Set(wizardDraft.map(a => Number(a.programCourseId)));
+          message.textContent = '';
+        } catch (error) {
+          message.textContent = error.message;
+          return;
+        }
+      }
+    }
+    wizardStep = Math.min(4, wizardStep + 1);
+    drawWizard();
+  });
+  wizard.querySelector('[data-wizard-save]').addEventListener('click', async () => {
+    const programId = Number(wizard.querySelector('[data-wizard-program]').value);
+    const message = wizard.querySelector('[data-wizard-status]');
+    const button = wizard.querySelector('[data-wizard-save]');
+    if (!programId) { wizardStep = 1; drawWizard(); return; }
+    const ungradedIds = wizardDraft.filter(a => Number(a.programId) === programId && !a.grade).map(a => Number(a.programCourseId));
+    const submitted = wizardDraft.filter(a => Number(a.programId) === programId && a.grade).map(({ id, programCourseId, grade, academicYear, term }) => ({ ...(id ? { id } : {}), programCourseId, grade, academicYear, term: (term || 'Fall').trim() }));
+    button.disabled = true;
+    message.textContent = 'Saving your profile and course history…';
+    try {
+      academicState = await api('/student/academic-progress', { method: 'PUT', body: JSON.stringify({ programId, attempts: submitted }) });
+      const nextInProgress = readInProgressSet(programId);
+      ungradedIds.forEach(cid => nextInProgress.add(cid));
+      writeInProgressSet(programId, nextInProgress);
+      hasUnsavedAcademicChanges = false;
+      setup.close();
+      renderAcademicProgress(root);
+    } catch (error) {
+      message.textContent = `${error.message} Saved records are unchanged.`;
+      button.disabled = false;
+    }
+  });
+
+  root.querySelectorAll('[data-focus-program],[data-focus-course]').forEach(button => button.addEventListener('click', () => {
+    wizardStep = button.hasAttribute('data-focus-program') ? 1 : 2;
+    const select = wizard.querySelector('[data-wizard-program]');
+    select.value = String(selected || '');
+    if (wizardStep === 2) {
+      wizardCourses = academicState.courses;
+      wizardDraft = attempts.map(a => ({ ...a }));
+      chosen = new Set(wizardDraft.map(a => Number(a.programCourseId)));
+    }
+    setup.showModal();
+    drawWizard();
+  }));
+
+  const filterHistory = () => {
+    const query = root.querySelector('[data-history-search]')?.value.trim().toLowerCase() || '';
+    const outcome = root.querySelector('[data-history-filter]')?.value || 'all';
+    root.querySelectorAll('.academic-attempt-row[data-code]').forEach(row => {
+      const matchesText = !query || row.dataset.code.includes(query) || row.dataset.name.includes(query);
+      const matchesOutcome = outcome === 'all' || row.dataset.outcome === outcome;
+      row.hidden = !(matchesText && matchesOutcome);
+    });
+  };
+  root.querySelectorAll('[data-history-search],[data-history-filter]').forEach(control => control.addEventListener('input', filterHistory));
+
+  root.querySelector('[data-tracker-search]')?.addEventListener('input', event => {
+    trackerState.search = event.target.value;
+    const cursorPos = event.target.selectionStart;
+    renderAcademicProgress(root);
+    const nextSearch = root.querySelector('[data-tracker-search]');
+    if (nextSearch) {
+      nextSearch.focus();
+      if (typeof cursorPos === 'number') nextSearch.setSelectionRange(cursorPos, cursorPos);
+    }
+  });
+
+  form.addEventListener('input', event => {
+    if (event.target.matches('[data-tracker-search],[data-history-search],[data-history-filter]')) return;
+    const complete = [Boolean(Number(form.elements.programId.value)), academicState.attempts.some(item => Number(item.programId) === Number(form.elements.programId.value))].filter(Boolean).length;
     const progress = form.querySelector('.academic-setup-progress progress');
     const count = form.querySelector('.academic-setup-progress span');
     if (progress) { progress.value = complete; progress.setAttribute('aria-label', `${complete} of 2 profile setup tasks selected`); }
     if (count) count.textContent = `${complete} of 2 tasks selected`;
     const message = form.querySelector('.academic-progress-message');
-    if (message) message.textContent = 'You have unsaved changes. Choose Save profile & progress when ready.';
+    if (message && !event.target.closest('#academic-attempt-editor')) {
+      hasUnsavedAcademicChanges = true;
+      message.textContent = 'You have unsaved changes. Choose Save profile & progress when ready.';
+    }
   });
+
   form.addEventListener('click', event => {
+    const statusButton = event.target.closest('[data-tracker-status]');
+    if (statusButton) {
+      trackerState.status = statusButton.dataset.trackerStatus;
+      renderAcademicProgress(root);
+      return;
+    }
+
+    const toggleInProgress = event.target.closest('[data-toggle-in-progress]');
+    if (toggleInProgress) {
+      const courseId = Number(toggleInProgress.dataset.toggleInProgress);
+      const set = readInProgressSet(selected);
+      if (set.has(courseId)) set.delete(courseId);
+      else set.add(courseId);
+      writeInProgressSet(selected, set);
+      renderAcademicProgress(root);
+      const msg = root.querySelector('.academic-progress-message');
+      if (msg) msg.textContent = set.has(courseId) ? 'Course marked in progress for the current term (not counted as completed).' : 'Course removed from in-progress list.';
+      return;
+    }
+
+    const prefillButton = event.target.closest('[data-prefill-course]');
+    if (prefillButton) {
+      const courseId = String(prefillButton.dataset.prefillCourse);
+      form.elements.programCourseId.value = courseId;
+      form.elements.grade.focus();
+      form.querySelector('#academic-attempt-editor')?.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'nearest' });
+      return;
+    }
+
+    if (event.target.closest('[data-jump-editor]')) {
+      form.elements.programCourseId.focus();
+      form.querySelector('#academic-attempt-editor')?.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'nearest' });
+      return;
+    }
+
     const remove = event.target.closest('[data-remove-attempt]');
-    if (remove) { const rows = attempts.slice(); rows.splice(Number(remove.dataset.removeAttempt),1); academicState.attempts = [...academicState.attempts.filter(item => item.programId !== selected),...rows]; renderAcademicProgress(root); return; }
+    if (remove) {
+      const rows = attempts.slice();
+      rows.splice(Number(remove.dataset.removeAttempt), 1);
+      academicState.attempts = [...academicState.attempts.filter(item => Number(item.programId) !== selected), ...rows];
+      hasUnsavedAcademicChanges = true;
+      renderAcademicProgress(root);
+      return;
+    }
+
     if (event.target.closest('[data-add-attempt]')) {
-      if (!form.reportValidity()) return;
-      const courseId = Number(form.elements.programCourseId.value); const course = academicState.courses.find(item => Number(item.id) === courseId);
-      if (!course) return;
-      const grade=form.elements.grade.value;
-      if(grade==='__no_result'){form.querySelector('.academic-progress-message').textContent='No result recorded. This course is not added as an attempt.';return;}
-      academicState.attempts.push({ programId:selected, programCourseId:courseId, code:course.code, courseName:course.name, credits:Number(course.credits), grade, academicYear:Number(form.elements.academicYear.value), term:form.elements.term.value.trim() });
+      const message = root.querySelector('.academic-progress-message');
+      const courseId = Number(form.elements.programCourseId.value);
+      const course = academicState.courses.find(item => Number(item.id) === courseId);
+      if (!course) {
+        if (message) message.textContent = 'Select a course before adding a result.';
+        form.elements.programCourseId.focus();
+        return;
+      }
+      const grade = form.elements.grade.value;
+      if (!grade) {
+        if (message) message.textContent = 'Choose an outcome (or In progress) before adding.';
+        form.elements.grade.focus();
+        return;
+      }
+      if (grade === '__in_progress') {
+        const set = readInProgressSet(selected);
+        set.add(courseId);
+        writeInProgressSet(selected, set);
+        renderAcademicProgress(root);
+        const nextMsg = root.querySelector('.academic-progress-message');
+        if (nextMsg) nextMsg.textContent = `${course.code} marked as in progress (current term). It is not counted as completed until a grade is saved.`;
+        return;
+      }
+      const academicYear = Number(form.elements.academicYear.value);
+      const term = form.elements.term.value.trim();
+      if (!Number.isInteger(academicYear) || academicYear < 2000 || academicYear > 2200) {
+        if (message) message.textContent = 'Enter a valid academic year between 2000 and 2200.';
+        form.elements.academicYear.focus();
+        return;
+      }
+      if (!term) {
+        if (message) message.textContent = 'Enter the academic term (for example Fall, Spring, or Summer).';
+        form.elements.term.focus();
+        return;
+      }
+      const set = readInProgressSet(selected);
+      set.delete(courseId);
+      writeInProgressSet(selected, set);
+      academicState.attempts.push({
+        programId: selected,
+        programCourseId: courseId,
+        code: course.code,
+        courseName: course.name,
+        credits: Number(course.credits),
+        grade,
+        academicYear,
+        term
+      });
+      hasUnsavedAcademicChanges = true;
       renderAcademicProgress(root);
     }
   });
-  form.addEventListener('change', event => { if (event.target.name === 'programId') { const programId=Number(event.target.value); const program=academicState.programs.find(item=>Number(item.id)===programId); academicState.profile=program?{programId,programName:program.name,verified:false}:null; loadAcademicProgressForProgram(root, programId); } });
+
+  form.addEventListener('change', event => {
+    if (event.target.name === 'programId') {
+      const programId = Number(event.target.value);
+      const program = academicState.programs.find(item => Number(item.id) === programId);
+      academicState.profile = program ? { programId, programName: program.name, verified: false } : null;
+      trackerState = { status: 'all', search: '' };
+      hasUnsavedAcademicChanges = false;
+      loadAcademicProgressForProgram(root, programId);
+    }
+  });
+
   form.addEventListener('submit', async event => {
     event.preventDefault();
     if (!form.reportValidity()) return;
     const message = form.querySelector('.academic-progress-message');
     const button = form.querySelector('button[type="submit"]');
     const programId = Number(form.elements.programId.value);
-    const submitted = academicState.attempts.filter(item => item.programId === programId).map(({ id, programCourseId, grade, academicYear, term }) => ({ ...(id ? { id } : {}), programCourseId, grade, academicYear, term }));
+    const submitted = academicState.attempts.filter(item => Number(item.programId) === programId).map(({ id, programCourseId, grade, academicYear, term }) => ({ ...(id ? { id } : {}), programCourseId, grade, academicYear, term }));
     button.disabled = true;
     button.setAttribute('aria-busy', 'true');
     message.textContent = 'Saving your academic profile and progress…';
     try {
       const saved = await api('/student/academic-progress', { method: 'PUT', body: JSON.stringify({ programId, attempts: submitted }) });
       academicState = saved;
+      hasUnsavedAcademicChanges = false;
       renderAcademicProgress(root);
       root.querySelector('.academic-progress-message').textContent = 'Saved. Your profile and course history can be updated whenever you need.';
       root.querySelector('.academic-save-bar')?.classList.add('is-saved');
@@ -161,7 +700,23 @@ function renderAcademicProgress(root) {
     }
   });
 }
-async function loadAcademicProgressForProgram(root, programId) { try { if (!programId) { academicState.profile=null; academicState.courses=[]; academicState.termGpa=[]; renderAcademicProgress(root); return; } academicState=await api(`/student/academic-progress?programId=${encodeURIComponent(programId)}`); renderAcademicProgress(root); } catch(error) { root.querySelector('.academic-progress-message').textContent=error.message; } }
+
+async function loadAcademicProgressForProgram(root, programId) {
+  try {
+    if (!programId) {
+      academicState.profile = null;
+      academicState.courses = [];
+      academicState.termGpa = [];
+      renderAcademicProgress(root);
+      return;
+    }
+    academicState = await api(`/student/academic-progress?programId=${encodeURIComponent(programId)}`);
+    renderAcademicProgress(root);
+  } catch (error) {
+    root.querySelector('.academic-progress-message').textContent = error.message;
+  }
+}
+
 function applyReadState(keys) {
   const readKeys = new Set(keys);
   for (const notification of dashboardData.notifications) if (readKeys.has(notification.notification_key)) notification.read = true;
@@ -175,6 +730,7 @@ function applyReadState(keys) {
   const badge = document.getElementById('notification-count'); badge.hidden = !unread; badge.textContent = unread;
   if (!unread) document.querySelector('[data-notification-action="all"]')?.remove();
 }
+
 document.getElementById('dashboard-content').addEventListener('click', async event => {
   const button = event.target.closest('[data-notification-action]'); if (!button) return;
   const action = button.dataset.notificationAction; button.disabled = true;
@@ -194,10 +750,52 @@ document.getElementById('dashboard-content').addEventListener('click', async eve
     const status = document.getElementById('notification-feedback'); if (status) status.textContent = `${error.message} Your unread notification state has not been changed on this screen.`;
   }
 });
-function openProfile() { const form = document.getElementById('profile-form'); form.name.value = user.name; form.username.value = user.username || ''; document.getElementById('avatar-options').innerHTML = avatars.map((icon, i) => `<label class="avatar-choice"><input type="radio" name="avatarKey" value="avatar-${i+1}" ${user.avatarKey === `avatar-${i+1}` ? 'checked' : ''}><span>${icon}</span><b>${i < 3 ? 'Masc.' : 'Fem.'} ${i % 3 + 1}</b></label>`).join(''); document.getElementById('profile-error').textContent = ''; document.getElementById('profile-dialog').showModal(); }
-document.getElementById('profile-form').addEventListener('submit', async event => { event.preventDefault(); const form = event.currentTarget; try { const payload = { name: form.name.value, username: form.username.value, avatarKey: new FormData(form).get('avatarKey') }; const file = document.getElementById('avatar-upload').files[0]; if (file) { if (file.size > 700 * 1024) throw new Error('Custom avatar must be smaller than 700 KB.'); payload.avatarData = await new Promise((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(reader.result); reader.onerror = reject; reader.readAsDataURL(file); }); } const response = await api('/profile', { method: 'PUT', body: JSON.stringify(payload) }); user = response.user; document.getElementById('profile-dialog').close(); render(await api('/dashboard')); } catch (error) { document.getElementById('profile-error').textContent = error.message; } });
-document.getElementById('close-profile').addEventListener('click', () => document.getElementById('profile-dialog').close()); document.getElementById('cancel-profile').addEventListener('click', () => document.getElementById('profile-dialog').close());
-document.getElementById('remove-avatar').addEventListener('click', async () => { try { await api('/profile', { method: 'PUT', body: JSON.stringify({ avatarData: '' }) }); document.getElementById('profile-dialog').close(); render(await api('/dashboard')); } catch (error) { document.getElementById('profile-error').textContent = error.message; } });
+
+function openProfile() {
+  const form = document.getElementById('profile-form');
+  form.name.value = user.name;
+  form.username.value = user.username || '';
+  const upload = document.getElementById('avatar-upload');
+  if (upload) upload.value = '';
+  document.getElementById('avatar-options').innerHTML = avatars.map((icon, i) => `<label class="avatar-choice"><input type="radio" name="avatarKey" value="avatar-${i + 1}" ${user.avatarKey === `avatar-${i + 1}` ? 'checked' : ''}><span>${icon}</span><b>${i < 3 ? 'Masc.' : 'Fem.'} ${i % 3 + 1}</b></label>`).join('');
+  document.getElementById('profile-error').textContent = '';
+  document.getElementById('profile-dialog').showModal();
+}
+
+document.getElementById('profile-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  try {
+    const payload = { name: form.name.value, username: form.username.value, avatarKey: new FormData(form).get('avatarKey') };
+    const file = document.getElementById('avatar-upload').files[0];
+    if (file) {
+      if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) throw new Error('Custom avatar must be a JPG, PNG, or WebP image.');
+      if (file.size > MAX_AVATAR_FILE_BYTES) throw new Error('Custom avatar must be smaller than 700 KB.');
+      const dataUrl = await new Promise((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(reader.result); reader.onerror = reject; reader.readAsDataURL(file); });
+      if (!isValidAvatarDataUrl(dataUrl)) throw new Error('Avatar must be a JPG, PNG, or WebP image smaller than 1 MB.');
+      payload.avatarData = dataUrl;
+    }
+    const response = await api('/profile', { method: 'PUT', body: JSON.stringify(payload) });
+    user = response.user;
+    document.getElementById('profile-dialog').close();
+    render(await api('/dashboard'));
+  } catch (error) {
+    document.getElementById('profile-error').textContent = error.message;
+  }
+});
+
+document.getElementById('close-profile').addEventListener('click', () => document.getElementById('profile-dialog').close());
+document.getElementById('cancel-profile').addEventListener('click', () => document.getElementById('profile-dialog').close());
+document.getElementById('remove-avatar').addEventListener('click', async () => {
+  try {
+    await api('/profile', { method: 'PUT', body: JSON.stringify({ avatarData: '' }) });
+    document.getElementById('profile-dialog').close();
+    render(await api('/dashboard'));
+  } catch (error) {
+    document.getElementById('profile-error').textContent = error.message;
+  }
+});
+
 async function logout() { await signOut('./index.html'); }
 document.getElementById('sign-out').addEventListener('click', logout);
 try { render(await api('/dashboard')); } catch (error) { document.getElementById('dashboard-content').innerHTML = `<p class="error">${escapeHtml(error.message)}</p>`; }

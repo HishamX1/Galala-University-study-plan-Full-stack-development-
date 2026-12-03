@@ -74,4 +74,39 @@ body { margin:0; background:#f5f7fb; color:#172033; font-family:Inter,Cairo,syst
 
 /* Academic profile task cards */
 .academic-task-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:14px 0}.academic-task-card{padding:14px;border:1px solid #dce5f1;border-radius:12px;background:#fff}.academic-task-card strong{color:var(--dash-navy)}.academic-task-card p{margin:6px 0;color:var(--dash-muted);font-size:.88rem}.academic-task-card span{color:#087443;font-weight:800;font-size:.82rem}.academic-record-summary{grid-template-columns:repeat(auto-fit,minmax(105px,1fr))}.academic-record-summary span{text-align:center}.academic-progress-overview{background:#fff}@media(max-width:760px){.academic-task-grid{grid-template-columns:1fr}}@media(prefers-reduced-motion:reduce){.academic-task-card{animation:none;transition:none}}
-.academic-task-card{position:relative;transition:transform .16s ease,border-color .16s ease,box-shadow .16s ease}.academic-task-card:hover{transform:translateY(-2px);border-color:#b8c8dc;box-shadow:0 8px 20px rgba(0,33,71,.08)}.academic-task-card:focus-within{outline:3px solid rgba(212,175,55,.65);outline-offset:2px}.academic-task-card button{margin-top:8px}.academic-history-controls{display:grid;grid-template-columns:2fr repeat(3,minmax(110px,1fr));gap:10px;margin:12px 0}.academic-history-controls label{display:grid;gap:5px;font-size:.84rem;color:var(--dash-muted)}.academic-history-controls input,.academic-history-controls select{width:100%;min-height:38px;border:1px solid #cbd5e1;border-radius:8px;padding:7px;background:#fff}.academic-attempt-row{display:grid;grid-template-columns:minmax(190px,1fr) auto auto auto;align-items:center;gap:9px;border-left:3px solid #16834a}.academic-attempt-row[data-outcome="failed"]{border-left-color:#c62828}.academic-attempt-row[data-outcome="ungraded"]{border-left-color:#8793a3}.academic-attempt-row[hidden]{display:none}.academic-setup-dialog{width:min(680px,calc(100vw - 24px));max-height:90dvh;overflow:auto;border:1px solid #dce5f1;border-radius:16px;padding:22px;box-shadow:0 20px 60px rgba(0,20,45,.25)}.academic-setup-dialog::backdrop{background:rgba(7,22,40,.48)}.academic-setup-dialog form{display:grid;gap:14px}.academic-step-actions{display:flex;justify-content:flex-end;gap:8px}.academic-course-option{display:flex;gap:9px;align-items:flex-start;padding:9px;border-bottom:1px solid #e4eaf2}.academic-course-option input{margin-top:4px}@media(max-width:760px){.academic-history-controls{grid-template-columns:1fr 1fr}.academic-attempt-row{grid-template-columns:1fr 1fr}.academic-attempt-row>span:first-child{grid-column:1/-1}}@media(prefers-reduced-motion:reduce){.academic-task-card{transition:none;transform:none}}
+.academic-task-card{position:relative;transition:transform .16s ease,border-color .16s ease,box-shadow .16s ease}.academic-task-card:hover{transform:translateY(-2px);border-color:#b8c8dc;box-shadow:0 8px 20px rgba(0,33,71,.08)}.academic-task-card:focus-within{outline:3px solid rgba(212,175,55,.65);outline-offset:2px}.academic-task-card button{margin-top:8px}.academic-history-controls{display:grid;grid-template-columns:2fr minmax(170px,1fr);gap:10px;margin:12px 0}.academic-history-controls label{display:grid;gap:5px;font-size:.84rem;color:var(--dash-muted)}.academic-history-controls input,.academic-history-controls select{width:100%;min-height:38px;border:1px solid #cbd5e1;border-radius:8px;padding:7px;background:#fff}.academic-attempt-row{display:grid;grid-template-columns:minmax(190px,1fr) auto auto;align-items:center;gap:9px;border-left:4px solid #16834a;background:#fff}.academic-attempt-row[data-outcome="failed"]{border-left-color:#c62828;background:#fff8f8}.academic-attempt-row[data-outcome="ungraded"]{border-left-color:#8793a3}.academic-attempt-row[hidden]{display:none}.academic-setup-dialog{width:min(680px,calc(100vw - 24px));max-height:90dvh;overflow:auto;border:1px solid #dce5f1;border-radius:16px;padding:22px;box-shadow:0 20px 60px rgba(0,20,45,.25)}.academic-setup-dialog::backdrop{background:rgba(7,22,40,.48)}.academic-setup-dialog form{display:grid;gap:14px}.academic-step-actions{display:flex;justify-content:flex-end;gap:8px}.academic-course-option{display:flex;gap:9px;align-items:flex-start;padding:9px;border-bottom:1px solid #e4eaf2}.academic-course-option input{margin-top:4px}
+.academic-status-pills{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin-top:16px}
+.status-pill{display:grid;gap:3px;padding:11px 12px;border:1px solid #d7e0ec;border-radius:12px;background:#f8fbff;color:var(--dash-navy);text-align:left;cursor:pointer;transition:transform .16s ease,border-color .16s ease,box-shadow .16s ease,background-color .16s ease}
+.status-pill strong{font-size:1.25rem;line-height:1.1;font-variant-numeric:tabular-nums}
+.status-pill span{font-size:.82rem;color:var(--dash-muted);font-weight:700}
+.status-pill:hover{transform:translateY(-2px);border-color:#9db4cf}
+.status-pill.is-active{border-color:var(--dash-navy);background:#eef4fc;box-shadow:0 0 0 2px rgba(0,33,71,.12)}
+.status-pill--passed strong{color:#087443}.status-pill--failed strong{color:#b42318}.status-pill--progress strong{color:#1d4ed8}.status-pill--remaining strong{color:#475569}
+.academic-next-steps{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;margin-top:14px;padding:12px 14px;border-left:4px solid var(--dash-gold);border-radius:10px;background:#fffaf0}
+.academic-next-steps strong{display:block;color:var(--dash-navy);margin-bottom:3px}
+.academic-next-steps p{margin:0;color:#475569;font-size:.9rem;line-height:1.45;max-width:66ch}
+.academic-next-actions{display:flex;flex-wrap:wrap;gap:8px}
+.academic-course-tracker{margin:20px 0 8px;padding:16px;border:1px solid #dce5f1;border-radius:14px;background:#fbfdff}
+.tracker-header{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:12px;margin-bottom:12px}
+.tracker-header h3{margin:0 0 4px}.tracker-header p{margin:0;max-width:60ch}
+.tracker-search-label{min-width:min(280px,100%);margin:0 !important;font-size:.86rem}
+.tracker-course-list{display:grid;gap:9px;max-height:460px;overflow-y:auto;padding-right:2px}
+.tracker-course-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px 14px;padding:12px 14px;border:1px solid #dce5f1;border-left:4px solid #94a3b8;border-radius:10px;background:#fff;transition:border-color .16s ease,box-shadow .16s ease,transform .16s ease}
+.tracker-course-row:hover{box-shadow:0 4px 14px rgba(0,33,71,.07)}
+.tracker-course-row[data-course-status="passed"]{border-left-color:#087443}
+.tracker-course-row[data-course-status="retake"]{border-left-color:#b45309}
+.tracker-course-row[data-course-status="failed"]{border-left-color:#b42318;background:#fffafa}
+.tracker-course-row[data-course-status="in_progress"]{border-left-color:#1d4ed8;background:#f8fbff}
+.tracker-course-main{min-width:0;flex:1 1 280px}
+.tracker-course-title{display:flex;flex-wrap:wrap;align-items:baseline;gap:8px}
+.tracker-code{display:inline-block;padding:2px 7px;border-radius:6px;background:#edf2f7;color:var(--dash-navy);font-weight:800;font-size:.82rem}
+.tracker-meta{color:var(--dash-muted);font-size:.82rem}
+.tracker-course-detail{margin:4px 0 0;color:var(--dash-muted);font-size:.86rem}
+.tracker-course-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.completion-badge{display:inline-flex;align-items:center;padding:4px 10px;border-radius:999px;font-size:.78rem;font-weight:800}
+.completion-badge--passed{background:#ecfdf3;color:#087443}
+.completion-badge--retake{background:#fef3c7;color:#92400e}
+.completion-badge--failed{background:#fef2f2;color:#b42318}
+.completion-badge--in_progress{background:#eff6ff;color:#1d4ed8}
+.completion-badge--not_completed{background:#f1f5f9;color:#475569}
+@media(max-width:760px){.academic-history-controls{grid-template-columns:1fr}.academic-attempt-row{grid-template-columns:1fr}.tracker-course-actions{width:100%}}@media(prefers-reduced-motion:reduce){.academic-task-card,.status-pill,.tracker-course-row{transition:none;transform:none}}
