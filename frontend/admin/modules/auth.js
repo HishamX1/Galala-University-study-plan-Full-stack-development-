@@ -155,7 +155,27 @@ async function openRequestedAdminDestination(role, loadUsers) {
   }
 }
 
-export function setupLogin() {
+export async function setupLogin() {
+  if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('localPreview')) {
+    try {
+      const { installLocalPreviewFixture, renderLocalPreviewFatalError } = await import('../../shared/localPreviewFixture.js');
+      const status = installLocalPreviewFixture();
+      if (!status?.ok || window.__GU_LOCAL_PREVIEW_ACTIVE__ !== true) {
+        throw new Error('Local preview fixture did not activate.');
+      }
+      updateConfiguredApiBase(`${window.location.origin}/api`);
+    } catch (error) {
+      try {
+        const mod = await import('../../shared/localPreviewFixture.js');
+        mod.renderLocalPreviewFatalError(error?.message || 'Local preview failed to initialize.', 'adminLoadingOverlay');
+      } catch {
+        const overlay = document.getElementById('adminLoadingOverlay');
+        if (overlay) overlay.hidden = true;
+        document.body.innerHTML = '<main role="alert" style="max-width:640px;margin:48px auto;padding:24px;border:2px solid #b42318;border-radius:12px;background:#fff;font:16px/1.5 system-ui,sans-serif;"><h1>Local Preview Unavailable</h1><p>Preview fixture failed to load and did not fall back to a real API.</p></main>';
+      }
+      throw error;
+    }
+  }
   if (elements.apiBaseInput) {
     elements.apiBaseInput.value = getWorkingApiBase() || '';
     elements.apiBaseInput.addEventListener('change', () => {

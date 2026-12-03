@@ -150,36 +150,73 @@
 
       <div id="admin-panel-catalog" role="tabpanel" aria-labelledby="admin-tab-catalog" tabindex="0" data-admin-panel="catalog" hidden>
         <header class="admin-panel-heading"><div><h3>Academic catalog</h3><p>Create and maintain faculties, programs, courses, and their prerequisite relationships.</p></div></header>
-        <div class="grid admin-grid">
-          <div>
-            <h3>Add Faculty</h3>
-            <label for="facultyName">Faculty name</label><input id="facultyName" required />
-            <button id="addFaculty">Add Faculty</button>
-            <div id="facultyList" class="entity-list"></div>
-          </div>
+        <details class="catalog-setup-drawer" open>
+          <summary>Faculties &amp; programs setup</summary>
+          <div class="grid admin-grid admin-setup-grid">
+            <div>
+              <h3>Add Faculty</h3>
+              <label for="facultyName">Faculty name</label><input id="facultyName" required />
+              <button id="addFaculty">Add Faculty</button>
+              <div id="facultyList" class="entity-list"></div>
+            </div>
 
-          <div>
-            <h3>Add Program</h3>
-            <label for="programFaculty">Faculty</label><select id="programFaculty" required></select>
-            <label for="programName">Program name</label><input id="programName" required />
-            <label for="programDurationYears">Program duration</label><select id="programDurationYears"><option value="4">4 years</option><option value="5">5 years</option></select>
-            <button id="addProgram">Add Program</button>
-            <div id="programList" class="entity-list"></div>
+            <div>
+              <h3>Add Program</h3>
+              <label for="programFaculty">Faculty</label><select id="programFaculty" required></select>
+              <label for="programName">Program name</label><input id="programName" required />
+              <label for="programDurationYears">Program duration</label><select id="programDurationYears"><option value="4">4 years</option><option value="5">5 years</option></select>
+              <button id="addProgram">Add Program</button>
+              <div id="programList" class="entity-list"></div>
+            </div>
           </div>
+        </details>
 
-          <div>
-            <h3>Add Course</h3>
-            <label for="courseProgram">Program</label><select id="courseProgram" required></select>
-            <label for="courseYearNo">Academic year</label><input id="courseYearNo" type="number" min="1" max="5" required />
-            <label for="courseSemesterNo">Semester</label><input id="courseSemesterNo" type="number" min="1" max="10" required />
-            <label for="courseCode">Course code</label><input id="courseCode" required />
-            <label for="courseName">Course name</label><input id="courseName" required />
-            <label for="courseCredits">Credits</label><input id="courseCredits" type="number" min="0" max="30" required />
-            <label for="courseDescription">Description</label><textarea id="courseDescription"></textarea>
-            <label for="coursePrereqs">Prerequisite course codes (comma-separated)</label><input id="coursePrereqs" placeholder="BMS115, BMS124" />
-            <button id="addCourse">Add Course</button>
+        <details class="catalog-setup-drawer catalog-add-course-drawer" id="addCourseCard" open>
+          <summary>Add course to curriculum</summary>
+          <div class="course-composer">
+            <div class="course-composer-group">
+              <h4>1. Term placement</h4>
+              <div class="course-composer-row">
+                <div><label for="courseProgram">Program</label><select id="courseProgram" required></select></div>
+                <div><label for="courseYearNo">Academic year</label><input id="courseYearNo" type="number" min="1" max="5" required /></div>
+                <div><label for="courseSemesterNo">Semester</label><input id="courseSemesterNo" type="number" min="1" max="10" required /></div>
+              </div>
+            </div>
+            <div class="course-composer-group">
+              <h4>2. Course identity</h4>
+              <div class="course-composer-row">
+                <div><label for="courseCode">Course code</label><input id="courseCode" required placeholder="e.g. BPT214" /></div>
+                <div><label for="courseName">Course name</label><input id="courseName" required placeholder="Course title" /></div>
+                <div><label for="courseCredits">Credits</label><input id="courseCredits" type="number" min="0" max="30" required /></div>
+              </div>
+            </div>
+            <div class="course-composer-group">
+              <h4>3. Details &amp; prerequisites</h4>
+              <div class="course-composer-row course-composer-row--details">
+                <div><label for="courseDescription">Description</label><textarea id="courseDescription" rows="2"></textarea></div>
+                <div><label for="coursePrereqs">Prerequisite course codes (comma-separated)</label><input id="coursePrereqs" placeholder="BMS115, BMS124" /></div>
+              </div>
+            </div>
+            <div class="course-composer-actions">
+              <button id="addCourse">Add Course</button>
+            </div>
           </div>
-        </div>
+        </details>
+
+        <section class="manager-panel term-organizer-panel" aria-labelledby="termOrganizerTitle">
+          <div class="term-organizer-header">
+            <div>
+              <h3 id="termOrganizerTitle">Term Curriculum Organizer</h3>
+              <p>Drag courses between terms or use keyboard controls (focus a card and press Alt+Arrow keys, or use ↑/↓, ←/→, and the term selector). Cross-term moves update term placement via the catalog API (or in-memory only in preview mode); within-term sequence is a local display order.</p>
+            </div>
+            <div class="term-organizer-picker">
+              <label for="organizerProgram">Program curriculum</label>
+              <select id="organizerProgram"></select>
+            </div>
+          </div>
+          <p id="termOrganizerStatus" class="term-organizer-status" role="status" aria-live="polite"></p>
+          <div id="termOrganizerBoard" class="term-organizer-board"></div>
+        </section>
 
         <div class="manager-panel">
           <h3>Course Manager</h3>

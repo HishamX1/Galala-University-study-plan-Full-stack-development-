@@ -61,6 +61,7 @@ export function openFormDialog({ title, description, fields, submitLabel = 'Save
   elements.dialog.title.textContent = title;
   elements.dialog.description.textContent = description || '';
   elements.dialog.fields.innerHTML = fields.map(fieldMarkup).join('');
+  elements.dialog.cancel.hidden = false;
   elements.dialog.submit.textContent = submitLabel;
   elements.dialog.submit.classList.toggle('danger', danger);
   elements.dialog.backdrop.hidden = false;
