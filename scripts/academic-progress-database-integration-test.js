@@ -18,13 +18,36 @@ try {
   await query(`INSERT INTO public.app_users(id,name,email,username,password_hash,role,status) VALUES($1,'Academic test',$2,$3,'not-used','student','active'),($4,'Academic test 2',$5,$6,'not-used','student','active')`,[first.id,`academic-${suffix}@example.test`,`academic_${suffix.slice(0,10)}`,second.id,`academic2-${suffix}@example.test`,`academic2_${suffix.slice(0,10)}`]);
   const program=(await query('SELECT id FROM public.programs WHERE deleted_at IS NULL ORDER BY id LIMIT 1')).rows[0];
   const course=(await query('SELECT id,credits FROM public.program_courses WHERE program_id=$1 AND deleted_at IS NULL AND credits>0 ORDER BY id LIMIT 1',[program.id])).rows[0];
+  const secondCourse=(await query('SELECT id,credits FROM public.program_courses WHERE program_id=$1 AND deleted_at IS NULL AND credits>0 AND id<>$2 ORDER BY id LIMIT 1',[program.id,course?.id])).rows[0];
   assert.ok(program && course,'seeded program and positive-credit course are required');
   const saved=await saveOwnAcademicProgress(first,{programId:Number(program.id),totalProgramCredits:180,targetGpa:3.5,attempts:[{programCourseId:Number(course.id),grade:'B+',academicYear:2026,term:'Fall'}]});
   assert.equal(saved.attempts.length,1);
   assert.equal(saved.termGpa[0].available,true);
+  assert.equal(saved.termGpa[0].value,3.3,'semester GPA uses the supplied B+ quality points');
+  assert.equal(saved.cgpa.available,true,'CGPA is available when every course has one attempt');
+  assert.equal(saved.cgpa.value,3.3,'CGPA uses recorded course credits, not the student-reported program total');
   assert.equal(saved.profile.totalProgramCredits,180,'student-reported total program credits persist in the owner profile');
   assert.equal(saved.profile.targetGpa,3.5,'student GPA goal persists in the owner profile');
   assert.ok(saved.profile.facultyId && saved.profile.facultyName,'faculty is derived from the selected program');
+  if (secondCourse) {
+    const weighted=await saveOwnAcademicProgress(first,{programId:Number(program.id),attempts:[
+      {programCourseId:Number(course.id),grade:'A',academicYear:2026,term:'Fall'},
+      {programCourseId:Number(secondCourse.id),grade:'F',academicYear:2026,term:'Fall'}
+    ]});
+    const expected=Number(((Number(course.credits)*4)/(Number(course.credits)+Number(secondCourse.credits))).toFixed(2));
+    assert.equal(weighted.termGpa.find(item=>item.academicYear===2026&&item.term==='Fall').value,expected,'F contributes zero points but its credits remain in the term denominator');
+    assert.equal(weighted.cgpa.value,expected,'CGPA is credit-weighted across unique courses');
+  }
+  const repeated=await saveOwnAcademicProgress(first,{programId:Number(program.id),attempts:[
+    {programCourseId:Number(course.id),grade:'F',academicYear:2025,term:'Fall'},
+    {programCourseId:Number(course.id),grade:'A',academicYear:2026,term:'Fall'}
+  ]});
+  assert.equal(repeated.cgpa.available,false,'repeated courses do not use a guessed university replacement rule');
+  assert.match(repeated.cgpa.reason,/repeat-course rule/i);
+  assert.equal(repeated.termGpa.length,2,'semester GPA remains available separately for each saved term');
+  assert.ok(repeated.termGpa.every(item=>item.available),'a repeat across different semesters does not invalidate either semester GPA');
+  const restored=await saveOwnAcademicProgress(first,{programId:Number(program.id),attempts:[{programCourseId:Number(course.id),grade:'B+',academicYear:2026,term:'Fall'}]});
+  assert.equal(restored.cgpa.available,true,'removing a duplicate attempt restores calculable CGPA');
   await assert.rejects(()=>saveOwnAcademicProgress(first,{programId:Number(program.id),totalProgramCredits:0,targetGpa:4.5,attempts:[]}));
   const afterInvalidProfile=await readOwnAcademicProgress(first);
   assert.equal(afterInvalidProfile.profile.totalProgramCredits,180,'invalid profile updates do not overwrite saved settings');

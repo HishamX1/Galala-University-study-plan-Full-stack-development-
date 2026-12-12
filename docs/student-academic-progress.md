@@ -11,9 +11,11 @@ This feature stores student-entered program selection and course attempts separa
 
 ## Grade and GPA behavior
 
-The displayed grade mapping is a planning scale based on the task's supplied values. Term GPA is a credit-weighted calculation over entered attempts in one selected term and is suppressed if a grade is unmapped or any credit value is zero/missing. It remains a calculation over unverified self-reported data. CGPA is not calculated because the institution's repeat-grade policy is unknown.
+The student planning scale uses the supplied GU table: A+ begins at 97% inclusive, then A at 93%, A- at 89%, B+ at 84%, B at 80%, B- at 76%, C+ at 73%, C at 70%, C- at 67%, D+ at 64%, D at 60%, and F below 60%. Grade points are 4.0, 4.0, 3.7, 3.3, 3.0, 2.7, 2.3, 2.0, 1.7, 1.3, 1.0, and 0.0 respectively. The 97% boundary belongs to A+.
 
-Before presenting official results, GU must confirm the authoritative percentage boundaries (including exactly 97%), grade scale, passing threshold, withdrawals/incompletes, repeat replacement or inclusion rules, and treatment of repeated course credits. The current schema permits zero-credit courses even though all 67 seeded program-course rows have positive values (1–8 credits).
+Semester GPA and CGPA use credit-weighted quality points: `sum(credits × grade points) / sum(included credits)`, rounded to two decimal places. F counts as 0.0 points; in-progress courses are not saved as graded attempts and are excluded. Semester GPA groups attempts by calendar year and normalized term. If a course appears more than once in one semester, that semester GPA is unavailable. CGPA is available only when each course has one saved graded attempt and every included course has positive credits. Repeated courses make CGPA unavailable because GU's replacement/inclusion rule has not been supplied. The student-entered program total is not used as the CGPA denominator.
+
+These values are self-reported planning estimates, not official records. The schema still does not represent withdrawals, incompletes, or other non-letter outcomes, and permits zero-credit courses; an attempted zero-credit course therefore makes the affected GPA unavailable.
 
 ## Prerequisite groups
 

@@ -13,6 +13,7 @@ import { handleAdminSupportRequest, handleAdminUserRequest } from '../controller
 import { handleAdminOperationsRequest } from '../controllers/adminOperationsController.js';
 import { handleErrorReportRequest } from '../controllers/errorReportController.js';
 import { handleStudentProgressRequest } from '../controllers/studentProgressController.js';
+import { handleStudentAcademicAdvisorRequest } from '../controllers/studentAcademicAdvisorController.js';
 
 function isAllowedCorsOrigin(origin) {
   return Boolean(origin) && env.corsOrigins.includes(origin);
@@ -97,6 +98,15 @@ export async function handleApi(req, res, url, { resolveCurrentUser = currentUse
     if (url.pathname === `${env.apiBasePath}/student/academic-progress`) {
       if (user.role !== 'student' || !requirePermission(res, user, Permissions.academicProgress)) return;
       return handleStudentProgressRequest(req, res, url, user);
+    }
+    const studentAdvisorPath = `${env.apiBasePath}/student/academic-advisor`;
+    if (url.pathname === studentAdvisorPath) {
+      if (user.role !== 'student') return json(res, 403, { error: 'Student account required.' });
+      if (!requirePermission(res, user, Permissions.academicProgress)) return;
+      if (req.method === 'POST' && !allowRequest(`student-advisor:${user.id}`, { limit: 20, windowMs: 60_000 })) {
+        return rateLimitResponse();
+      }
+      return handleStudentAcademicAdvisorRequest(req, res, url, user);
     }
     const errorReportsPath = `${env.apiBasePath}/admin/error-reports`;
     if (url.pathname === errorReportsPath || url.pathname.startsWith(`${errorReportsPath}/`)) {
