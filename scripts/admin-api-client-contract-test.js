@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 
-globalThis.window = { __GU_API_BASE__: 'http://localhost:4000/api', location: { hostname: 'localhost', port: '4000', protocol: 'http:', search: '', assigned: [], assign(path) { this.assigned.push(path); } } };
+const locationStub = { href: 'http://localhost:4000/admin/index.html', hostname: 'localhost', port: '4000', protocol: 'http:', search: '', assigned: [], replaced: [], assign(path) { this.assigned.push(path); }, replace(path) { this.replaced.push(path); this.href = path; } };
+globalThis.window = { __GU_API_BASE__: 'http://localhost:4000/api', location: locationStub };
+globalThis.location = locationStub;
 globalThis.localStorage = { getItem: () => null, setItem() {} };
 globalThis.document = { querySelector: () => null };
 const { request } = await import(`../frontend/admin/modules/apiClient.js?api-contract=${Date.now()}`);
@@ -30,7 +32,7 @@ assert.equal(calls.filter((item) => item.endsWith('/auth/refresh')).length, 1, '
 calls = [];
 globalThis.fetch = async (url, options) => { calls.push({ url: String(url), options }); return response(403, { error: 'Forbidden', code: 'AUTHORIZATION_ERROR' }); };
 await assert.rejects(request('/admin/reports'), (error) => error.status === 403 && error.code === 'AUTHORIZATION_ERROR');
-assert.equal(window.location.assigned.length, 0, '403 never triggers login redirection');
+assert.equal(window.location.replaced.length, 0, '403 never triggers login redirection');
 
 calls = [];
 globalThis.fetch = async (url, options) => {
@@ -38,8 +40,11 @@ globalThis.fetch = async (url, options) => {
   return calls.length === 1 ? response(401, { error: 'Expired' }) : response(401, { error: 'Expired', code: 'AUTHENTICATION_ERROR' });
 };
 await assert.rejects(request('/admin/catalog'), (error) => error.status === 401 && error.definitiveAuthFailure);
-assert.equal(calls.length, 2, 'one safe session refresh occurs after 401');
-assert.equal(window.location.assigned.length, 1, 'redirect requires definitive refresh 401');
+assert.equal(calls.filter((call) => call.url.endsWith('/admin/catalog')).length, 1, 'the protected read is attempted once');
+assert.equal(calls.filter((call) => call.url.endsWith('/auth/refresh')).length, 1, 'one safe session refresh occurs after 401');
+assert.equal(calls.filter((call) => call.url.endsWith('/auth/logout')).length, 1, 'a definitive refresh 401 revokes the server session');
+await new Promise((resolve) => setImmediate(resolve));
+assert.equal(window.location.replaced.length, 1, 'a confirmed expired session redirects after logout is attempted');
 
 calls = [];
 globalThis.fetch = async (url, options) => { calls.push({ url: String(url), options }); return calls.length === 1 ? response(401) : response(200, { user: { id: 'u1', role: 'regular_admin', status: 'active' } }); };
@@ -52,16 +57,16 @@ globalThis.fetch = async (url, options) => {
   return calls.length === 1 ? response(401) : response(503, { code: 'DATABASE_ERROR' });
 };
 await assert.rejects(request('/admin/catalog'), (error) => error.status === 503 && error.code === 'AUTH_SERVICE_UNAVAILABLE');
-assert.equal(window.location.assigned.length, 1, 'refresh 503 does not log out');
+assert.equal(window.location.replaced.length, 1, 'refresh 503 does not log out');
 
 calls = [];
 globalThis.fetch = async (url, options) => { calls.push(String(url)); return calls.length === 1 ? response(401) : response(403, { code: 'AUTH_REFRESH_FORBIDDEN' }); };
 await assert.rejects(request('/admin/catalog'), (error) => error.status === 403 && error.code === 'AUTH_REFRESH_FORBIDDEN');
-assert.equal(window.location.assigned.length, 1, 'refresh 403 remains authorization failure');
+assert.equal(window.location.replaced.length, 1, 'refresh 403 remains authorization failure');
 
 globalThis.fetch = async () => response(503, { error: 'Unavailable', code: 'DATABASE_ERROR' });
 await assert.rejects(request('/admin/catalog'), (error) => error.status === 503 && error.code === 'DATABASE_ERROR');
-assert.equal(window.location.assigned.length, 1, 'server errors do not log out');
+assert.equal(window.location.replaced.length, 1, 'server errors do not log out');
 
 globalThis.fetch = async () => ({ status: 200, ok: true, headers: { get: () => 'text/html' }, json: async () => ({}) });
 await assert.rejects(request('/admin/catalog'), (error) => error.code === 'INVALID_API_RESPONSE');
@@ -70,7 +75,7 @@ calls = [];
 globalThis.fetch = async (url, options) => { calls.push({ url: String(url), options }); throw new TypeError('Failed to fetch'); };
 await assert.rejects(request('/program-courses/3/prerequisites', { method: 'POST', body: '{"prerequisiteCourseId":4}' }), (error) => error.code === 'API_NETWORK_ERROR');
 assert.equal(calls.length, 1, 'a failed state-changing request is never replayed');
-assert.equal(window.location.assigned.length, 1, 'network failure does not log out');
+assert.equal(window.location.replaced.length, 1, 'network failure does not log out');
 
 const originalSetTimeout = globalThis.setTimeout;
 const originalClearTimeout = globalThis.clearTimeout;

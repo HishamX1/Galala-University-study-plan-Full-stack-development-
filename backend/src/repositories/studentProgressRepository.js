@@ -22,7 +22,8 @@ export async function upsertStudentAcademicProfile(executor, userId, programId, 
   [userId,programId,Object.hasOwn(profile,'totalProgramCredits'),Object.hasOwn(profile,'targetGpa'),profile.totalProgramCredits ?? null,profile.targetGpa ?? null]);
 }
 export async function listProgramCourseCredits(executor, programId) {
-  return executor.query(`SELECT pc.id,pc.code,c.name,pc.credits FROM public.program_courses pc JOIN public.courses c ON c.id=pc.course_id
+  return executor.query(`SELECT pc.id,pc.code,c.name,pc.credits,pc.year_no AS "yearNo",pc.semester_no AS "semesterNo",pc.is_required AS "isRequired"
+    FROM public.program_courses pc JOIN public.courses c ON c.id=pc.course_id
     WHERE pc.program_id=$1 AND pc.deleted_at IS NULL AND c.deleted_at IS NULL ORDER BY pc.year_no,pc.semester_no,pc.code`, [programId]);
 }
 export async function saveStudentAttempts(executor, userId, programId, attempts) {

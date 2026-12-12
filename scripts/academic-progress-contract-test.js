@@ -1,15 +1,43 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { calculateTermGpa, GRADE_POINTS, GRADE_SCALE } from '../backend/src/academic/gradeScale.js';
+import { calculateCgpa, calculateTermGpa, compareTerms, gradeForPercent, GRADE_POINTS, GRADE_SCALE, normalizeTerm, termKey } from '../backend/src/academic/gradeScale.js';
 import { evaluatePrerequisiteGroups } from '../backend/src/services/studentProgressService.js';
+import { answerGpaQuestion } from '../backend/src/services/studentAcademicAdvisorService.js';
+import { PREVIEW_GRADE_SCALE } from '../frontend/shared/localPreviewFixture.js';
 import { hasPermission, Permissions } from '../backend/src/security/permissions.js';
 
 assert.deepEqual(GRADE_POINTS, { 'A+': 4, A: 4, 'A-': 3.7, 'B+': 3.3, B: 3, 'B-': 2.7, 'C+': 2.3, C: 2, 'C-': 1.7, 'D+': 1.3, D: 1, F: 0 });
-assert.equal(GRADE_SCALE[0].exclusiveMinimum, true, 'exactly 97% remains unassigned');
-assert.deepEqual(calculateTermGpa([{ credits: 3, grade: 'A' }, { credits: 1, grade: 'B' }]), { available: true, value: 3.75, attemptedCredits: 4 });
+const gradeBoundaries = [
+  [100, 'A+'], [97, 'A+'], [96.99, 'A'], [93, 'A'], [92.99, 'A-'], [89, 'A-'], [88.99, 'B+'],
+  [84, 'B+'], [83.99, 'B'], [80, 'B'], [79.99, 'B-'], [76, 'B-'], [75.99, 'C+'], [73, 'C+'],
+  [72.99, 'C'], [70, 'C'], [69.99, 'C-'], [67, 'C-'], [66.99, 'D+'], [64, 'D+'], [63.99, 'D'], [60, 'D'], [59.99, 'F'], [0, 'F']
+];
+for (const [percent, grade] of gradeBoundaries) assert.equal(gradeForPercent(percent), grade, `${percent}% maps to ${grade}`);
+assert.equal(gradeForPercent(-0.01), null);
+assert.equal(gradeForPercent(100.01), null);
+assert.equal(gradeForPercent('not a mark'), null);
+assert.equal(gradeForPercent(''), null);
+assert.equal(GRADE_SCALE[0].minimumPercent, 97, '97% belongs to A+');
+assert.deepEqual(PREVIEW_GRADE_SCALE, GRADE_SCALE, 'local synthetic preview mirrors the backend grade scale exactly');
+assert.deepEqual(calculateTermGpa([{ programCourseId: 1, credits: 3, grade: 'A' }, { programCourseId: 2, credits: 1, grade: 'B' }]), { available: true, value: 3.75, attemptedCredits: 4, qualityPoints: 15 });
+assert.deepEqual(calculateTermGpa([{ programCourseId: 1, credits: 3, grade: 'A' }, { programCourseId: 2, credits: 3, grade: 'F' }]), { available: true, value: 2, attemptedCredits: 6, qualityPoints: 12 }, 'F contributes zero quality points and its credits remain in the denominator');
+assert.deepEqual(calculateCgpa([{ programCourseId: 1, credits: 3, grade: 'A' }, { programCourseId: 2, credits: 1, grade: 'B' }]), { available: true, value: 3.75, attemptedCredits: 4, qualityPoints: 15 });
+assert.equal(calculateCgpa([]).available, false);
+assert.match(calculateCgpa([{ programCourseId: 1, credits: 3, grade: 'F' }, { programCourseId: 1, credits: 3, grade: 'A' }]).reason, /repeat-course rule/i);
 assert.equal(calculateTermGpa([{ credits: 0, grade: 'A' }]).available, false);
 assert.equal(calculateTermGpa([{ credits: 3, grade: '?' }]).available, false);
-assert.equal(calculateTermGpa([{ programCourseId: 9, credits: 3, grade: 'F' }, { programCourseId: 9, credits: 3, grade: 'A' }]).available, false);
+assert.match(calculateTermGpa([{ programCourseId: 9, credits: 3, grade: 'F' }, { programCourseId: 9, credits: 3, grade: 'A' }]).reason, /same course.*semester/i);
+assert.equal(normalizeTerm(' fALL '), 'Fall');
+assert.equal(termKey(2026, 'fall'), termKey(2026, 'Fall'));
+assert.ok(compareTerms({ academicYear: 2026, term: 'Spring' }, { academicYear: 2026, term: 'Summer' }) < 0);
+assert.ok(compareTerms({ academicYear: 2026, term: 'Summer' }, { academicYear: 2026, term: 'Fall' }) < 0);
+const gpaProgress = {
+  cgpa: { available: true, value: 3.42, attemptedCredits: 31, qualityPoints: 106 },
+  termGpa: [{ academicYear: 2026, term: 'Fall', available: true, value: 3.7, attemptedCredits: 12, qualityPoints: 44.4 }]
+};
+assert.match(answerGpaQuestion(gpaProgress, 'What is my CGPA?'), /3\.42/);
+assert.match(answerGpaQuestion(gpaProgress, 'What is my semester GPA?', { academicYear: 2026, term: 'fall' }), /Fall 2026 GPA: 3\.70/);
+assert.match(answerGpaQuestion({ ...gpaProgress, cgpa: { available: false, reason: 'Repeated course rule is not confirmed.' } }, 'What is my CGPA?'), /Repeated course rule is not confirmed/);
 const eligibility = evaluatePrerequisiteGroups([
   { course_id: 30, group_id: 1, group_type: 'mandatory', label: 'Must pass', prerequisite_course_id: 10 },
   { course_id: 30, group_id: 2, group_type: 'alternative', label: 'Choose one', prerequisite_course_id: 11 },
@@ -62,16 +90,24 @@ assert.match(progressRepository,/CASE WHEN \$3::boolean THEN EXCLUDED\.total_pro
 assert.match(progressRepository,/CASE WHEN \$4::boolean THEN EXCLUDED\.target_gpa[\s\S]*?program_id=EXCLUDED\.program_id THEN student_academic_profiles\.target_gpa ELSE NULL END/,'old clients preserve same-program GPA goals without copying them to a different program');
 const dashboard=fs.readFileSync(new URL('../frontend/dashboard.js',import.meta.url),'utf8');
 assert.match(dashboard,/facultyName/,'dashboard displays the faculty linked to the selected program');
-assert.match(dashboard,/academic-task-grid[\s\S]*?Choose or confirm your program[\s\S]*?Record courses and retakes[\s\S]*?Review and save/,'dashboard prioritizes profile completion tasks');
+assert.match(dashboard,/academic-task-grid[\s\S]*?Choose or confirm your program[\s\S]*?Record courses and retakes[\s\S]*?Save changes/,'dashboard prioritizes profile completion tasks');
 assert.match(dashboard,/profile setup only/,'completion indicator describes profile setup rather than degree progress');
 assert.match(dashboard,/Failed - F - Retake required/,'failed courses remain distinct and indicate retake status');
 const progressUi=dashboard.slice(dashboard.indexOf('function renderAcademicProgress'),dashboard.indexOf('async function loadAcademicProgressForProgram'));
-assert.doesNotMatch(progressUi,/GPA|CGPA|term estimate|targetGpa|totalProgramCredits/i,'student academic progress UI omits GPA and term estimate widgets');
+assert.match(progressUi,/academic-gpa-panel[\s\S]*?Current CGPA[\s\S]*?Semester GPA[\s\S]*?data-gpa-semester/,'dashboard displays self-reported CGPA and selectable semester GPA');
+assert.match(progressUi,/data-result-dialog[\s\S]*?data-result-form[\s\S]*?Marks \(%\)[\s\S]*?data-result-submit/,'one shared dialog records grades or maps entered marks');
+assert.match(progressUi,/data-open-course[\s\S]*?data-edit-attempt[\s\S]*?data-entry-mode="retake"/,'course shortcuts open the shared dialog for add, edit, and retake');
+assert.doesNotMatch(progressUi,/data-jump-editor|academic-attempt-editor|academic-setup-dialog|data-wizard-step|Guided course setup/,'duplicate jump, inline editor, and separate wizard are removed');
+assert.match(dashboard,/gradeForMarks\(event\.target\.value\)/,'mark-to-grade mapping uses the backend-provided grade scale');
+assert.match(dashboard,/Save changes/,'one explicit save action persists staged academic edits');
+assert.match(dashboard,/unsaved edits are not included yet/,'assistant refuses to answer from stale saved data');
+const previewFixture=fs.readFileSync(new URL('../frontend/shared/localPreviewFixture.js',import.meta.url),'utf8');
+assert.match(previewFixture,/method === 'POST' && path === '\/student\/academic-advisor'/,'local preview handles the student assistant without a live backend');
 assert.doesNotMatch(dashboard,/Course eligibility|eligibleCourses|blockedCourses|academicState\.eligibility/,'the student dashboard does not show a course eligibility list');
 assert.match(dashboard,/Browse courses[\s\S]*?#programs[\s\S]*?data-dashboard-action="profile"/,'student quick actions use the real course search anchor and open profile settings');
 const studentHtml=fs.readFileSync(new URL('../frontend/student/index.html',import.meta.url),'utf8');
 assert.match(studentHtml,/id="programs"/,'the Browse courses shortcut points to an existing student portal section');
-assert.match(dashboard,/academic-save-bar[\s\S]*?Save profile &amp; progress/,'the profile save action remains easy to reach with a status explanation');
+assert.match(dashboard,/academic-save-bar[\s\S]*?Save changes/,'the profile save action remains easy to reach with a status explanation');
 const preview=fs.readFileSync(new URL('../frontend/student/academic-preview.html',import.meta.url),'utf8');
 const previewScript=preview.match(/<script>([\s\S]*?)<\/script>/)?.[1];
 assert.ok(previewScript,'local preview script exists');

@@ -1,6 +1,6 @@
 import { query, withPostgresClient } from '../db/client.js';
 import { getStudentProgress, listProgramCourseCredits, listProgramPrerequisiteGroups, saveStudentAttempts, upsertStudentAcademicProfile } from '../repositories/studentProgressRepository.js';
-import { calculateTermGpa, gradePasses } from '../academic/gradeScale.js';
+import { calculateCgpa, calculateTermGpa, compareTerms, GRADE_SCALE, gradePasses, normalizeTerm, termKey } from '../academic/gradeScale.js';
 import { ValidationError, AuthorizationError } from '../utils/errors.js';
 
 function ensureStudent(user) {
@@ -52,9 +52,9 @@ export async function readOwnAcademicProgress(user, requestedProgramId = null) {
   }));
   const terms = new Map();
   for (const attempt of attempts.filter((item) => item.programId === programId)) {
-    const key = `${attempt.academicYear}:${attempt.term}`;
-    if (!terms.has(key)) terms.set(key, []);
-    terms.get(key).push(attempt);
+    const key = termKey(attempt.academicYear, attempt.term);
+    if (!terms.has(key)) terms.set(key, { academicYear: attempt.academicYear, term: normalizeTerm(attempt.term), attempts: [] });
+    terms.get(key).attempts.push(attempt);
   }
   const allGroups = programId ? await listProgramPrerequisiteGroups({ query },programId) : [];
   const evaluated = evaluatePrerequisiteGroups(allGroups,attempts.filter((item)=>item.programId===programId));
@@ -88,13 +88,12 @@ export async function readOwnAcademicProgress(user, requestedProgramId = null) {
     courses,
     attempts,
     eligibility,
-    termGpa: [...terms.entries()].map(([key, termAttempts]) => {
-      const result = calculateTermGpa(termAttempts);
-      const [academicYear, term] = key.split(':');
-      return { academicYear: Number(academicYear), term, ...result };
-    }),
-    cgpa: { available: false, reason: 'CGPA remains hidden until the university verifies the program credit total and confirms how repeated courses and failed attempts count.' },
-    gradeScale: 'Student-entered grades use the configured GU planning scale; the record is not verified against university records.'
+    termGpa: [...terms.values()].map(({ academicYear, term, attempts: termAttempts }) => ({
+      academicYear, term, ...calculateTermGpa(termAttempts)
+    })).sort(compareTerms),
+    cgpa: calculateCgpa(attempts.filter((item) => item.programId === programId)),
+    gradeScale: 'Student-entered grades use the supplied GU grade-point scale; the record is not verified against university records.',
+    gradeScaleTable: GRADE_SCALE.map(({ grade, minimumPercent, points, description }) => ({ grade, minimumPercent, points, description }))
   };
 }
 
